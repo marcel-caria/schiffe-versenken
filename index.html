@@ -149,9 +149,12 @@
     line-height: 1;
   }
   .cell.handle:hover { filter: brightness(1.25); }
-  .cell.h-move { cursor: grab; touch-action: none; }
+  .cell.h-move { cursor: grab; }
   .cell.h-rot { cursor: pointer; }
   .board.dragging, .board.dragging .cell { cursor: grabbing; }
+  /* Während der Aufstellung darf eine Geste auf dem eigenen Feld nie die Seite scrollen,
+     sonst bricht Firefox für Android das Ziehen ab. */
+  .board.arranging, .board.arranging .cell { touch-action: none; -webkit-touch-callout: none; }
   .cell.reveal { background: var(--ship); opacity: .55; }
   .cell.miss::after, .cell.auto::after {
     content: "";
@@ -597,7 +600,6 @@ function onDragStart(e) {
   const ship = state.player.ships[h.s];
   removeShip(state.player, h.s);
   state.drag = { s: h.s, ship, pointerId: e.pointerId, at: ship.cells[0] };
-  $('playerBoard').setPointerCapture(e.pointerId);
   render();
 }
 
@@ -726,6 +728,7 @@ function render() {
   const preview = dragPreview();
 
   $('playerBoard').classList.toggle('dragging', !!state.drag);
+  $('playerBoard').classList.toggle('arranging', phase === 'setup');
   playerCells.forEach((el, i) => {
     let cls = 'cell', icon = '', label = coord(i);
     if (player.grid[i] !== -1) cls += ' ship';
@@ -780,9 +783,10 @@ const playerCells = buildBoard($('playerBoard'), i => onPlayerClick(i));
 const enemyCells = buildBoard($('enemyBoard'), i => onEnemyClick(i));
 
 $('playerBoard').addEventListener('pointerdown', onDragStart);
-$('playerBoard').addEventListener('pointermove', onDragMove);
-$('playerBoard').addEventListener('pointerup', onDragEnd);
-$('playerBoard').addEventListener('pointercancel', onDragEnd);
+// Bewegung und Loslassen global abfangen, damit der Zug auch ohne Pointer-Capture ankommt.
+window.addEventListener('pointermove', onDragMove);
+window.addEventListener('pointerup', onDragEnd);
+window.addEventListener('pointercancel', onDragEnd);
 
 $('randomBtn').addEventListener('click', () => {
   randomFleet(state.player);
