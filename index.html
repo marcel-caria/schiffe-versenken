@@ -51,46 +51,59 @@
     color: var(--text);
     font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
   }
-  main { max-width: 960px; margin: 0 auto; padding: 16px; }
-  h1 { font-size: 1.5rem; margin: 0; }
-  .sub { margin: 2px 0 0; color: var(--muted); }
+  main { max-width: 960px; margin: 0 auto; padding: 8px; display: grid; gap: 8px; }
 
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 6px 10px;
+  }
   .phase {
-    margin: 16px 0 0;
-    font-size: .8rem;
-    font-weight: 600;
+    flex: none;
+    font-size: .7rem;
+    font-weight: 700;
     letter-spacing: .04em;
     text-transform: uppercase;
     color: var(--accent);
   }
+  /* Feste Höhe für zwei Zeilen, damit wechselnde Meldungen das Layout nicht verschieben. */
   .status {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 10px 14px;
-    margin: 12px 0;
+    flex: 1;
+    min-width: 0;
+    height: 2.6em;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    font-size: .9rem;
+    line-height: 1.3;
     font-weight: 600;
-    min-height: 1.4em;
   }
 
   .panel {
     background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 12px;
+    border-radius: 10px;
+    padding: 6px;
   }
-  .panel h2 {
-    font-size: 1rem;
-    margin: 0 0 8px;
+  .panel-head {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 8px;
+    min-height: 18px;
+    margin: 0 2px 4px;
   }
-  .panel h2 span { font-weight: 400; color: var(--muted); }
+  .panel-head h2 { font-size: .85rem; margin: 0; }
 
-  .setup { margin-bottom: 16px; display: grid; gap: 10px; }
-  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .settings { color: var(--muted); font-size: .9rem; gap: 16px; }
+  .setup { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .settings { color: var(--muted); font-size: .85rem; }
+  .settings summary { cursor: pointer; padding: 6px 4px; }
+  .settings[open] { flex-basis: 100%; }
+  .settings-body { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 2px 4px 4px; }
   .settings label { display: flex; align-items: center; gap: 6px; }
 
   .btn {
@@ -98,19 +111,18 @@
     color: var(--text);
     border: 1px solid var(--line);
     border-radius: 8px;
-    padding: 8px 12px;
+    padding: 6px 12px;
     font: inherit;
     cursor: pointer;
   }
   .btn:hover:not(:disabled) { border-color: var(--accent); }
   .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+  .btn.small { flex: none; padding: 4px 10px; font-size: .85rem; }
   .btn:disabled { opacity: .5; cursor: not-allowed; }
-  select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+  select { font: inherit; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 
-  .segs { display: flex; gap: 2px; }
-  .seg { width: 8px; height: 8px; border-radius: 2px; background: var(--ship); }
-
-  .boards { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
+  .boards { display: flex; gap: 8px; justify-content: center; align-items: flex-start; }
+  .boards[data-layout="stacked"] { flex-direction: column; align-items: center; }
   .board {
     display: grid;
     grid-template-columns: repeat(11, var(--cell));
@@ -180,22 +192,11 @@
   .cell.prev-ok { background: var(--ok); opacity: .75; }
   .cell.prev-bad { background: var(--bad); opacity: .6; }
 
-  .fleet-status { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; max-width: calc(var(--cell) * 11 + 20px); }
-  .chip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: .75rem;
-    padding: 3px 6px;
-    border-radius: 6px;
-    border: 1px solid var(--line);
-  }
-  .chip.sunk { opacity: .5; text-decoration: line-through; }
-  .chip.sunk .seg { background: var(--sunk); }
-
-  .log { list-style: none; padding: 0; margin: 16px auto 0; max-width: 560px; font-size: .85rem; color: var(--muted); }
-  .log li:first-child { color: var(--text); }
-  .footer-row { justify-content: center; margin-top: 12px; }
+  /* Flottenstand als Mini-Balken: ein Balken pro Schiff, versenkte blass rot. */
+  .fleet { display: flex; gap: 5px; align-items: center; }
+  .ship-bar { display: flex; gap: 1px; }
+  .ship-bar span { width: 6px; height: 6px; border-radius: 1px; background: var(--ship); }
+  .ship-bar.sunk span { background: var(--sunk); opacity: .5; }
 
   dialog {
     border: 1px solid var(--line);
@@ -212,48 +213,40 @@
 </head>
 <body>
 <main>
-  <header>
-    <h1>Schiffe versenken</h1>
-    <p class="sub">Platziere deine Flotte und versenke die Schiffe des Computers.</p>
-  </header>
+  <div class="topbar">
+    <span id="phase" class="phase"></span>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <button class="btn small" id="restartBtn" type="button" hidden>Neues Spiel</button>
+  </div>
 
-  <p id="phase" class="phase"></p>
-  <div id="status" class="status" role="status" aria-live="polite"></div>
-
-  <section id="setup" class="panel setup">
-    <div class="row">
-      <button class="btn" id="randomBtn" type="button">Neu verteilen</button>
-      <button class="btn primary" id="startBtn" type="button">Spiel starten</button>
-    </div>
-    <div class="row settings">
-      <label>Gegner
-        <select id="difficulty">
-          <option value="easy">Leicht</option>
-          <option value="hard" selected>Schwer</option>
-        </select>
-      </label>
-      <label><input type="checkbox" id="noTouch" checked> Schiffe dürfen sich nicht berühren</label>
-      <label><input type="checkbox" id="extraTurn" checked> Nach Treffer nochmal schießen</label>
-    </div>
+  <section id="setup" class="setup">
+    <button class="btn" id="randomBtn" type="button">Neu verteilen</button>
+    <button class="btn primary" id="startBtn" type="button">Spiel starten</button>
+    <details class="settings" id="settings">
+      <summary>Regeln</summary>
+      <div class="settings-body">
+        <label>Gegner
+          <select id="difficulty">
+            <option value="easy">Leicht</option>
+            <option value="hard" selected>Schwer</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="noTouch" checked> Schiffe dürfen sich nicht berühren</label>
+        <label><input type="checkbox" id="extraTurn" checked> Nach Treffer nochmal schießen</label>
+      </div>
+    </details>
   </section>
 
-  <div class="boards">
+  <div class="boards" id="boards">
     <section class="panel">
-      <h2>Deine Flotte <span id="playerInfo"></span></h2>
+      <div class="panel-head"><h2>Du</h2><div id="playerFleet" class="fleet"></div></div>
       <div id="playerBoard" class="board"></div>
-      <div id="playerFleet" class="fleet-status"></div>
     </section>
     <section class="panel" id="enemyPanel">
-      <h2>Gegner <span id="enemyInfo"></span></h2>
+      <div class="panel-head"><h2>Gegner</h2><div id="enemyFleet" class="fleet"></div></div>
       <div id="enemyBoard" class="board"></div>
-      <div id="enemyFleet" class="fleet-status"></div>
     </section>
   </div>
-
-  <div class="row footer-row" id="battleControls" hidden>
-    <button class="btn" id="restartBtn" type="button">Neues Spiel</button>
-  </div>
-  <ul id="log" class="log"></ul>
 </main>
 
 <dialog id="endDialog">
@@ -463,7 +456,7 @@ function aiPick(board) {
 
 // ---------- Spielablauf ----------
 
-const SETUP_HINT = `Ziehe ein Schiff, um es zu verschieben. Tippe ${ICON_ROTATE} in seiner Mitte, um es im Uhrzeigersinn zu drehen.`;
+const SETUP_HINT = `Schiff ziehen zum Verschieben, ${ICON_ROTATE} tippen zum Drehen.`;
 
 function newGame() {
   gameCounter++;
@@ -479,8 +472,7 @@ function newGame() {
     rules: { noTouch: $('noTouch').checked, extraTurn: $('extraTurn').checked },
     stats: { shots: 0, hits: 0 },
     last: { player: null, enemy: null },
-    log: [],
-    status: `Deine Flotte ist zufällig verteilt. ${SETUP_HINT}`,
+    status: SETUP_HINT,
   };
   randomFleet(state.player);
   if ($('endDialog').open) $('endDialog').close();
@@ -492,7 +484,7 @@ function startBattle() {
   randomFleet(state.enemy);
   state.phase = 'battle';
   state.turn = 'player';
-  state.status = 'Du bist dran. Klicke auf ein Feld beim Gegner.';
+  state.status = 'Du bist dran: Feld beim Gegner antippen.';
   render();
 }
 
@@ -502,10 +494,6 @@ function resultText(res) {
   return `Versenkt: ${res.ship.name}`;
 }
 
-function addLog(text) {
-  state.log.unshift(text);
-  state.log.length = Math.min(state.log.length, 8);
-}
 
 function onEnemyClick(i) {
   if (state.phase !== 'battle' || state.turn !== 'player') return;
@@ -515,16 +503,15 @@ function onEnemyClick(i) {
   state.stats.shots++;
   if (res.result !== 'miss') state.stats.hits++;
   state.last.enemy = i;
-  addLog(`Du: ${coord(i)} – ${resultText(res)}`);
 
   if (allSunk(state.enemy)) return endGame(true);
 
   if (res.result !== 'miss' && state.rules.extraTurn) {
-    state.status = `${resultText(res)}! Du darfst nochmal.`;
+    state.status = `${coord(i)}: ${resultText(res)}! Du darfst nochmal.`;
     render();
     return;
   }
-  state.status = res.result === 'miss' ? 'Wasser. Der Gegner zielt …' : `${resultText(res)}! Der Gegner zielt …`;
+  state.status = `${coord(i)}: ${resultText(res)}. Der Gegner zielt …`;
   state.turn = 'ai';
   render();
   scheduleAi();
@@ -540,7 +527,6 @@ function aiTurn() {
   const i = aiPick(state.player);
   const res = shoot(state.player, i);
   state.last.player = i;
-  addLog(`Gegner: ${coord(i)} – ${resultText(res)}`);
 
   if (allSunk(state.player)) return endGame(false);
 
@@ -720,16 +706,42 @@ function dragPreview() {
 }
 
 function renderFleet(el, board) {
-  el.innerHTML = '';
-  FLEET.forEach((f, s) => {
-    const ship = board.ships[s];
-    const chip = document.createElement('div');
-    chip.className = 'chip' + (ship && ship.sunk ? ' sunk' : '');
-    chip.innerHTML = `<span class="segs">${'<span class="seg"></span>'.repeat(f.len)}</span>${f.name}`;
-    el.appendChild(chip);
-  });
+  el.innerHTML = FLEET.map((f, s) => {
+    const sunk = board.ships[s] && board.ships[s].sunk;
+    return `<span class="ship-bar${sunk ? ' sunk' : ''}" title="${f.name}${sunk ? ' (versenkt)' : ''}">${'<span></span>'.repeat(f.len)}</span>`;
+  }).join('');
 }
 
+// Wählt Anordnung (nebeneinander oder untereinander) und Feldgröße so, dass alles ohne Scrollen passt.
+const MIN_CELL = 18, MAX_CELL = 40, GAP = 2;
+function fitBoards() {
+  const boards = $('boards');
+  const n = state.phase === 'setup' ? 1 : 2;
+  const main = document.querySelector('main');
+  const cs = getComputedStyle(main);
+  const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+  const boardGap = parseFloat(getComputedStyle(boards).gap) || 0;
+  const probe = 20;
+  const grid = 11 * probe + 10 * GAP;
+  document.documentElement.style.setProperty('--cell', probe + 'px');
+
+  let best = null;
+  for (const layout of n === 2 ? ['side', 'stacked'] : ['side']) {
+    boards.dataset.layout = layout;
+    const rows = layout === 'stacked' ? n : 1, cols = n / rows;
+    const panel = $('playerBoard').closest('.panel');
+    const overV = main.offsetHeight - rows * grid;
+    const overH = padX + cols * (panel.offsetWidth - grid) + (cols - 1) * boardGap;
+    const byH = (window.innerHeight - overV - rows * 10 * GAP) / (11 * rows);
+    const byW = (Math.min(document.documentElement.clientWidth, 960) - overH - cols * 10 * GAP) / (11 * cols);
+    const cell = Math.floor(Math.min(byH, byW, MAX_CELL));
+    if (!best || cell > best.cell) best = { layout, cell };
+  }
+  boards.dataset.layout = best.layout;
+  document.documentElement.style.setProperty('--cell', Math.max(best.cell, MIN_CELL) + 'px');
+}
+
+let fittedPhase = null;
 function render() {
   const { player, enemy, phase } = state;
   const preview = dragPreview();
@@ -770,20 +782,22 @@ function render() {
   });
 
   // Phase 1 zeigt nur Aufstellung und eigenes Feld, Phase 2 beide Felder ohne Aufstellung.
-  $('phase').textContent = phase === 'setup' ? 'Phase 1 von 2 · Flotte aufstellen' : 'Phase 2 von 2 · Schlacht';
+  $('phase').textContent = phase === 'setup' ? 'Aufstellung' : 'Schlacht';
   $('setup').hidden = phase !== 'setup';
   $('enemyPanel').hidden = phase === 'setup';
-  $('battleControls').hidden = phase === 'setup';
+  $('restartBtn').hidden = phase === 'setup';
   $('status').textContent = state.status;
 
+  $('playerFleet').hidden = phase === 'setup';
   renderFleet($('playerFleet'), player);
   renderFleet($('enemyFleet'), enemy);
 
-  const sunkCount = b => b.ships.filter(s => s && s.sunk).length;
-  $('playerInfo').textContent = phase === 'setup' ? '' : `${sunkCount(player)}/${FLEET.length} verloren`;
-  $('enemyInfo').textContent = phase === 'setup' ? '' : `${sunkCount(enemy)}/${FLEET.length} versenkt`;
-
-  $('log').innerHTML = state.log.map(t => `<li>${t}</li>`).join('');
+  // Nur bei Phasenwechsel neu vermessen, nicht bei jedem Zug-Schritt.
+  const fitKey = phase === 'setup' ? 'setup' : 'battle';
+  if (fittedPhase !== fitKey) {
+    fittedPhase = fitKey;
+    fitBoards();
+  }
 }
 
 // ---------- Initialisierung ----------
@@ -796,10 +810,12 @@ $('playerBoard').addEventListener('pointerdown', onDragStart);
 window.addEventListener('pointermove', onDragMove);
 window.addEventListener('pointerup', onDragEnd);
 window.addEventListener('pointercancel', onDragEnd);
+window.addEventListener('resize', fitBoards);
+$('settings').addEventListener('toggle', fitBoards);
 
 $('randomBtn').addEventListener('click', () => {
   randomFleet(state.player);
-  state.status = `Flotte neu verteilt. ${SETUP_HINT}`;
+  state.status = `Neu verteilt. ${SETUP_HINT}`;
   render();
 });
 $('startBtn').addEventListener('click', startBattle);
@@ -812,7 +828,7 @@ $('noTouch').addEventListener('change', e => {
   state.rules.noTouch = e.target.checked;
   // Bisherige Aufstellung kann unter der neuen Regel ungültig sein.
   randomFleet(state.player);
-  state.status = `Regel geändert, Flotte neu verteilt. ${SETUP_HINT}`;
+  state.status = `Regel geändert, neu verteilt. ${SETUP_HINT}`;
   render();
 });
 
