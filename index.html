@@ -217,6 +217,7 @@
     <span id="phase" class="phase"></span>
     <div id="status" class="status" role="status" aria-live="polite"></div>
     <button class="btn small" id="restartBtn" type="button" hidden>Neues Spiel</button>
+    <button class="btn small" id="soundBtn" type="button" aria-label="Ton ausschalten">🔊</button>
   </div>
 
   <section id="setup" class="setup">
@@ -454,6 +455,118 @@ function aiPick(board) {
   return best > 0 ? pick(candidates) : pick(open);
 }
 
+// ---------- Sound ----------
+// Alle Effekte werden mit der Web Audio API synthetisiert; es gibt keine Audiodateien.
+
+let audio = null;
+let muted = false;
+try { muted = localStorage.getItem('sv-muted') === '1'; } catch {}
+
+// Mobile Browser erlauben Audio erst nach einer Nutzergeste; daher erst dort anlegen.
+function audioCtx() {
+  if (!audio) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    audio = new AC();
+  }
+  if (audio.state === 'suspended') audio.resume();
+  return audio;
+}
+
+function noiseSource(ctx, seconds) {
+  const len = Math.ceil(ctx.sampleRate * seconds);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  return src;
+}
+
+// Hüllkurve: schneller Anstieg auf peak, exponentielles Abklingen bis end.
+function envelope(ctx, t, peak, attack, end) {
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + end);
+  return g;
+}
+
+// Explosion: Rauschknall, der immer dumpfer wird und nachgrollt, dazu ein tiefer Wumms.
+function synthExplosion(ctx, dest, t, big) {
+  const dur = big ? 2 : 1.3;
+  const noise = noiseSource(ctx, dur);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(big ? 3200 : 2400, t);
+  lp.frequency.exponentialRampToValueAtTime(90, t + dur);
+  // Knall, dann ein Grollen auf etwa einem Drittel, das langsam ausklingt
+  const ng = ctx.createGain();
+  ng.gain.setValueAtTime(0.0001, t);
+  ng.gain.exponentialRampToValueAtTime(0.65, t + 0.008);
+  ng.gain.exponentialRampToValueAtTime(0.25, t + 0.18);
+  ng.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  noise.connect(lp).connect(ng).connect(dest);
+  noise.start(t);
+  noise.stop(t + dur);
+
+  const boom = ctx.createOscillator();
+  boom.type = 'sine';
+  boom.frequency.setValueAtTime(big ? 95 : 120, t);
+  boom.frequency.exponentialRampToValueAtTime(32, t + 0.6);
+  boom.connect(envelope(ctx, t, big ? 0.6 : 0.5, 0.01, big ? 0.9 : 0.6)).connect(dest);
+  boom.start(t);
+  boom.stop(t + 1);
+}
+
+// "Ka-tunk": kurzer Platsch, dann ein Plopp mit fallender Tonhöhe und leisem Nachplätschern.
+function synthSplash(ctx, dest, t) {
+  const ka = noiseSource(ctx, 0.08);
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 1800;
+  bp.Q.value = 1.2;
+  ka.connect(bp).connect(envelope(ctx, t, 0.7, 0.004, 0.07)).connect(dest);
+  ka.start(t);
+  ka.stop(t + 0.08);
+
+  const t2 = t + 0.07;
+  const tunk = ctx.createOscillator();
+  tunk.type = 'sine';
+  tunk.frequency.setValueAtTime(560, t2);
+  tunk.frequency.exponentialRampToValueAtTime(130, t2 + 0.16);
+  tunk.connect(envelope(ctx, t2, 0.9, 0.006, 0.28)).connect(dest);
+  tunk.start(t2);
+  tunk.stop(t2 + 0.3);
+
+  const tail = noiseSource(ctx, 0.45);
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 2500;
+  tail.connect(hp).connect(envelope(ctx, t2, 0.12, 0.03, 0.45)).connect(dest);
+  tail.start(t2);
+  tail.stop(t2 + 0.45);
+}
+
+function playShot(res, volume) {
+  if (muted) return;
+  const ctx = audioCtx();
+  if (!ctx) return;
+  const out = ctx.createGain();
+  out.gain.value = volume;
+  out.connect(ctx.destination);
+  const t = ctx.currentTime + 0.01;
+  if (res.result === 'miss') synthSplash(ctx, out, t);
+  else synthExplosion(ctx, out, t, res.result === 'sunk');
+}
+
+function setMuted(value) {
+  muted = value;
+  try { localStorage.setItem('sv-muted', muted ? '1' : '0'); } catch {}
+  $('soundBtn').textContent = muted ? '🔇' : '🔊';
+  $('soundBtn').setAttribute('aria-label', muted ? 'Ton einschalten' : 'Ton ausschalten');
+}
+
 // ---------- Spielablauf ----------
 
 const SETUP_HINT = `Schiff ziehen zum Verschieben, ${ICON_ROTATE} tippen zum Drehen.`;
@@ -504,6 +617,7 @@ function onEnemyClick(i) {
   if (res.result !== 'miss') state.stats.hits++;
   state.last.enemy = i;
 
+  playShot(res, 1);
   if (allSunk(state.enemy)) return endGame(true);
 
   if (res.result !== 'miss' && state.rules.extraTurn) {
@@ -528,6 +642,7 @@ function aiTurn() {
   const res = shoot(state.player, i);
   state.last.player = i;
 
+  playShot(res, 0.6);
   if (allSunk(state.player)) return endGame(false);
 
   if (res.result !== 'miss' && state.rules.extraTurn) {
@@ -820,6 +935,9 @@ $('randomBtn').addEventListener('click', () => {
 });
 $('startBtn').addEventListener('click', startBattle);
 $('restartBtn').addEventListener('click', newGame);
+$('soundBtn').addEventListener('click', () => setMuted(!muted));
+// Audio beim ersten Antippen freischalten, damit der erste Schuss schon zu hören ist.
+window.addEventListener('pointerdown', () => { if (!muted) audioCtx(); }, { once: true });
 $('againBtn').addEventListener('click', newGame);
 
 $('difficulty').addEventListener('change', e => { state.difficulty = e.target.value; });
@@ -832,6 +950,7 @@ $('noTouch').addEventListener('change', e => {
   render();
 });
 
+setMuted(muted);
 newGame();
 </script>
 </body>
