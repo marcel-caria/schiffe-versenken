@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schiffe versenken</title>
+<style>
+  :root {
+    --bg: #eef3f7;
+    --surface: #ffffff;
+    --text: #14212b;
+    --muted: #5b6b78;
+    --line: #c9d6e0;
+    --water: #dcebf5;
+    --water-hover: #c4ddee;
+    --ship: #5d6d7a;
+    --hit: #e0533d;
+    --sunk: #8f2a1c;
+    --miss: #7f97a8;
+    --accent: #1f6fb2;
+    --accent-text: #ffffff;
+    --ok: #3a9a5b;
+    --bad: #d04a3a;
+    --cell: clamp(24px, calc((100vw - 64px) / 11), 38px);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1820;
+      --surface: #17232d;
+      --text: #e4edf3;
+      --muted: #93a5b3;
+      --line: #2a3a47;
+      --water: #1b3142;
+      --water-hover: #24425a;
+      --ship: #8d9ea9;
+      --hit: #ff6b52;
+      --sunk: #b23a28;
+      --miss: #6c8797;
+      --accent: #4a9be0;
+      --accent-text: #0f1820;
+      color-scheme: dark;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.5rem; margin: 0; }
+  .sub { margin: 2px 0 0; color: var(--muted); }
+
+  .status {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin: 12px 0;
+    font-weight: 600;
+    min-height: 1.4em;
+  }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px;
+  }
+  .panel h2 {
+    font-size: 1rem;
+    margin: 0 0 8px;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .panel h2 span { font-weight: 400; color: var(--muted); }
+
+  .setup { margin-bottom: 16px; display: grid; gap: 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .settings { color: var(--muted); font-size: .9rem; gap: 16px; }
+  .settings label { display: flex; align-items: center; gap: 6px; }
+
+  .btn {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font: inherit;
+    cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+
+  .ship-pick { display: flex; align-items: center; gap: 8px; }
+  .ship-pick.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .ship-pick.placed { opacity: .5; }
+  .segs { display: flex; gap: 2px; }
+  .seg { width: 8px; height: 8px; border-radius: 2px; background: var(--ship); }
+
+  .boards { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(11, var(--cell));
+    grid-auto-rows: var(--cell);
+    gap: 2px;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+  .board.disabled { opacity: .4; pointer-events: none; }
+  .label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: .75rem;
+    color: var(--muted);
+  }
+  .cell {
+    position: relative;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    border-radius: 4px;
+    background: var(--water);
+    font: inherit;
+    color: inherit;
+  }
+  .board.target .cell.open { cursor: crosshair; }
+  .board.target .cell.open:hover { background: var(--water-hover); outline: 2px solid var(--accent); }
+  .board.placing .cell { cursor: pointer; }
+  .cell.ship { background: var(--ship); }
+  .cell.reveal { background: var(--ship); opacity: .55; }
+  .cell.miss::after, .cell.auto::after {
+    content: "";
+    position: absolute;
+    inset: 38%;
+    border-radius: 50%;
+    background: var(--miss);
+  }
+  .cell.auto::after { opacity: .4; }
+  .cell.hit { background: var(--hit); }
+  .cell.sunk { background: var(--sunk); }
+  .cell.hit::after, .cell.sunk::after {
+    content: "✕";
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 700;
+    font-size: calc(var(--cell) * .5);
+  }
+  .cell.last { box-shadow: inset 0 0 0 2px var(--text); }
+  .cell.prev-ok { background: var(--ok); opacity: .75; }
+  .cell.prev-bad { background: var(--bad); opacity: .6; }
+
+  .fleet-status { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; max-width: calc(var(--cell) * 11 + 20px); }
+  .chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: .75rem;
+    padding: 3px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+  }
+  .chip.sunk { opacity: .5; text-decoration: line-through; }
+  .chip.sunk .seg { background: var(--sunk); }
+
+  .log { list-style: none; padding: 0; margin: 16px auto 0; max-width: 560px; font-size: .85rem; color: var(--muted); }
+  .log li:first-child { color: var(--text); }
+  .footer-row { justify-content: center; margin-top: 12px; }
+
+  dialog {
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--text);
+    padding: 24px;
+    text-align: center;
+    max-width: min(360px, calc(100vw - 32px));
+  }
+  dialog::backdrop { background: rgb(0 0 0 / .45); }
+  dialog h2 { margin: 0 0 8px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Schiffe versenken</h1>
+    <p class="sub">Platziere deine Flotte und versenke die Schiffe des Computers.</p>
+  </header>
+
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+
+  <section id="setup" class="panel setup">
+    <div class="row" id="shipPicker"></div>
+    <div class="row">
+      <button class="btn" id="rotateBtn" type="button">Drehen (R)</button>
+      <button class="btn" id="randomBtn" type="button">Zufällig</button>
+      <button class="btn" id="clearBtn" type="button">Leeren</button>
+      <button class="btn primary" id="startBtn" type="button" disabled>Spiel starten</button>
+    </div>
+    <div class="row settings">
+      <label>Gegner
+        <select id="difficulty">
+          <option value="easy">Leicht</option>
+          <option value="hard" selected>Schwer</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="noTouch" checked> Schiffe dürfen sich nicht berühren</label>
+      <label><input type="checkbox" id="extraTurn" checked> Nach Treffer nochmal schießen</label>
+    </div>
+  </section>
+
+  <div class="boards">
+    <section class="panel">
+      <h2>Deine Flotte <span id="playerInfo"></span></h2>
+      <div id="playerBoard" class="board"></div>
+      <div id="playerFleet" class="fleet-status"></div>
+    </section>
+    <section class="panel">
+      <h2>Gegner <span id="enemyInfo"></span></h2>
+      <div id="enemyBoard" class="board"></div>
+      <div id="enemyFleet" class="fleet-status"></div>
+    </section>
+  </div>
+
+  <div class="row footer-row" id="battleControls" hidden>
+    <button class="btn" id="restartBtn" type="button">Neues Spiel</button>
+  </div>
+  <ul id="log" class="log"></ul>
+</main>
+
+<dialog id="endDialog">
+  <h2 id="endTitle"></h2>
+  <p id="endText"></p>
+  <button class="btn primary" id="againBtn" type="button">Nochmal spielen</button>
+</dialog>
+
+<script>
+const SIZE = 10;
+const COLS = 'ABCDEFGHIJ';
+const FLEET = [
+  { name: 'Schlachtschiff', len: 5 },
+  { name: 'Kreuzer', len: 4 },
+  { name: 'Zerstörer', len: 3 },
+  { name: 'U-Boot', len: 3 },
+  { name: 'Schnellboot', len: 2 },
+];
+const AI_DELAY = 650;
+
+// Werte in board.shots
+const NONE = 0, MISS = 1, HIT = 2, SUNK = 3, AUTO = 4;
+
+const $ = id => document.getElementById(id);
+const idx = (r, c) => r * SIZE + c;
+const inBounds = (r, c) => r >= 0 && r < SIZE && c >= 0 && c < SIZE;
+const coord = i => COLS[i % SIZE] + (Math.floor(i / SIZE) + 1);
+const rnd = n => Math.floor(Math.random() * n);
+const pick = arr => arr[rnd(arr.length)];
+
+let state;
+let gameCounter = 0;
+
+// ---------- Spielfeld-Logik ----------
+
+function emptyBoard() {
+  return {
+    ships: new Array(FLEET.length).fill(null),
+    grid: new Array(SIZE * SIZE).fill(-1),
+    shots: new Array(SIZE * SIZE).fill(NONE),
+  };
+}
+
+function clearBoard(board) {
+  board.ships.fill(null);
+  board.grid.fill(-1);
+  board.shots.fill(NONE);
+}
+
+function shipCells(len, r, c, horiz) {
+  const cells = [];
+  for (let k = 0; k < len; k++) cells.push(horiz ? [r, c + k] : [r + k, c]);
+  return cells;
+}
+
+function canPlace(board, len, r, c, horiz) {
+  const reach = state.rules.noTouch ? 1 : 0;
+  for (const [rr, cc] of shipCells(len, r, c, horiz)) {
+    if (!inBounds(rr, cc)) return false;
+    for (let dr = -reach; dr <= reach; dr++) {
+      for (let dc = -reach; dc <= reach; dc++) {
+        const nr = rr + dr, nc = cc + dc;
+        if (inBounds(nr, nc) && board.grid[idx(nr, nc)] !== -1) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function placeShip(board, s, r, c, horiz) {
+  const cells = shipCells(FLEET[s].len, r, c, horiz).map(([rr, cc]) => idx(rr, cc));
+  board.ships[s] = { ...FLEET[s], cells, horiz, hits: 0, sunk: false };
+  for (const i of cells) board.grid[i] = s;
+}
+
+function removeShip(board, s) {
+  for (const i of board.ships[s].cells) board.grid[i] = -1;
+  board.ships[s] = null;
+}
+
+function randomFleet(board) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    clearBoard(board);
+    let ok = true;
+    for (let s = 0; s < FLEET.length && ok; s++) {
+      ok = false;
+      for (let t = 0; t < 500; t++) {
+        const horiz = Math.random() < 0.5;
+        const r = rnd(SIZE), c = rnd(SIZE);
+        if (canPlace(board, FLEET[s].len, r, c, horiz)) {
+          placeShip(board, s, r, c, horiz);
+          ok = true;
+          break;
+        }
+      }
+    }
+    if (ok) return;
+  }
+}
+
+function neighbors8(i) {
+  const r = Math.floor(i / SIZE), c = i % SIZE, out = [];
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      if ((dr || dc) && inBounds(r + dr, c + dc)) out.push(idx(r + dr, c + dc));
+    }
+  }
+  return out;
+}
+
+function neighbors4(i) {
+  const r = Math.floor(i / SIZE), c = i % SIZE;
+  return [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]]
+    .filter(([rr, cc]) => inBounds(rr, cc))
+    .map(([rr, cc]) => idx(rr, cc));
+}
+
+// Liefert null, wenn das Feld schon beschossen wurde.
+function shoot(board, i) {
+  if (board.shots[i] !== NONE) return null;
+  const s = board.grid[i];
+  if (s === -1) {
+    board.shots[i] = MISS;
+    return { result: 'miss' };
+  }
+  const ship = board.ships[s];
+  ship.hits++;
+  board.shots[i] = HIT;
+  if (ship.hits < ship.len) return { result: 'hit', ship };
+
+  ship.sunk = true;
+  for (const j of ship.cells) board.shots[j] = SUNK;
+  // Wenn Schiffe sich nicht berühren dürfen, ist das Wasser rundherum sicher leer.
+  if (state.rules.noTouch) {
+    for (const j of ship.cells) {
+      for (const n of neighbors8(j)) if (board.shots[n] === NONE) board.shots[n] = AUTO;
+    }
+  }
+  return { result: 'sunk', ship };
+}
+
+const allSunk = board => board.ships.every(s => s && s.sunk);
+
+// ---------- Computer-Gegner ----------
+
+function aiPick(board) {
+  const open = [], hits = [];
+  for (let i = 0; i < SIZE * SIZE; i++) {
+    if (board.shots[i] === NONE) open.push(i);
+    else if (board.shots[i] === HIT) hits.push(i);
+  }
+
+  if (state.difficulty === 'easy') {
+    const around = hits.flatMap(neighbors4).filter(n => board.shots[n] === NONE);
+    return around.length ? pick(around) : pick(open);
+  }
+
+  // Schwer: Wahrscheinlichkeitskarte über alle noch möglichen Schiffspositionen.
+  const score = new Array(SIZE * SIZE).fill(0);
+  const remaining = board.ships.filter(s => !s.sunk).map(s => s.len);
+  const hitSet = new Set(hits);
+
+  for (const len of remaining) {
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        for (const horiz of [true, false]) {
+          const cells = shipCells(len, r, c, horiz);
+          let valid = true, covered = 0;
+          const ids = [];
+          for (const [rr, cc] of cells) {
+            if (!inBounds(rr, cc)) { valid = false; break; }
+            const i = idx(rr, cc), v = board.shots[i];
+            if (v === MISS || v === SUNK || v === AUTO) { valid = false; break; }
+            if (v === HIT) covered++;
+            ids.push(i);
+          }
+          if (!valid) continue;
+
+          // Ohne Berührung kann kein fremder Treffer direkt neben dem Schiff liegen.
+          if (state.rules.noTouch && hits.length) {
+            const own = new Set(ids);
+            const touches = ids.some(i => neighbors8(i).some(n => hitSet.has(n) && !own.has(n)));
+            if (touches) continue;
+          }
+
+          const weight = covered ? Math.pow(40, covered) : 1;
+          for (const i of ids) if (board.shots[i] === NONE) score[i] += weight;
+        }
+      }
+    }
+  }
+
+  let best = -1, candidates = [];
+  for (const i of open) {
+    if (score[i] > best) { best = score[i]; candidates = [i]; }
+    else if (score[i] === best) candidates.push(i);
+  }
+  return best > 0 ? pick(candidates) : pick(open);
+}
+
+// ---------- Spielablauf ----------
+
+function newGame() {
+  gameCounter++;
+  state = {
+    id: gameCounter,
+    phase: 'setup',
+    player: emptyBoard(),
+    enemy: emptyBoard(),
+    selected: 0,
+    horiz: true,
+    hover: null,
+    turn: 'player',
+    difficulty: $('difficulty').value,
+    rules: { noTouch: $('noTouch').checked, extraTurn: $('extraTurn').checked },
+    stats: { shots: 0, hits: 0 },
+    last: { player: null, enemy: null },
+    log: [],
+    status: 'Wähle ein Schiff und klicke auf dein Feld, um es zu platzieren. Rechtsklick oder R dreht es.',
+  };
+  if ($('endDialog').open) $('endDialog').close();
+  render();
+}
+
+function nextUnplaced() {
+  const i = state.player.ships.findIndex(s => s === null);
+  return i === -1 ? null : i;
+}
+
+function startBattle() {
+  if (nextUnplaced() !== null) return;
+  randomFleet(state.enemy);
+  state.phase = 'battle';
+  state.turn = 'player';
+  state.hover = null;
+  state.status = 'Du bist dran. Klicke auf ein Feld beim Gegner.';
+  render();
+}
+
+function resultText(res) {
+  if (res.result === 'miss') return 'Wasser';
+  if (res.result === 'hit') return 'Treffer';
+  return `Versenkt: ${res.ship.name}`;
+}
+
+function addLog(text) {
+  state.log.unshift(text);
+  state.log.length = Math.min(state.log.length, 8);
+}
+
+function onEnemyClick(i) {
+  if (state.phase !== 'battle' || state.turn !== 'player') return;
+  const res = shoot(state.enemy, i);
+  if (!res) return;
+
+  state.stats.shots++;
+  if (res.result !== 'miss') state.stats.hits++;
+  state.last.enemy = i;
+  addLog(`Du: ${coord(i)} – ${resultText(res)}`);
+
+  if (allSunk(state.enemy)) return endGame(true);
+
+  if (res.result !== 'miss' && state.rules.extraTurn) {
+    state.status = `${resultText(res)}! Du darfst nochmal.`;
+    render();
+    return;
+  }
+  state.status = res.result === 'miss' ? 'Wasser. Der Gegner zielt …' : `${resultText(res)}! Der Gegner zielt …`;
+  state.turn = 'ai';
+  render();
+  scheduleAi();
+}
+
+function scheduleAi() {
+  const id = state.id;
+  setTimeout(() => { if (state.id === id) aiTurn(); }, AI_DELAY);
+}
+
+function aiTurn() {
+  if (state.phase !== 'battle') return;
+  const i = aiPick(state.player);
+  const res = shoot(state.player, i);
+  state.last.player = i;
+  addLog(`Gegner: ${coord(i)} – ${resultText(res)}`);
+
+  if (allSunk(state.player)) return endGame(false);
+
+  if (res.result !== 'miss' && state.rules.extraTurn) {
+    state.status = `Gegner auf ${coord(i)}: ${resultText(res)}. Er schießt nochmal …`;
+    render();
+    scheduleAi();
+    return;
+  }
+  state.turn = 'player';
+  state.status = `Gegner auf ${coord(i)}: ${resultText(res)}. Du bist dran.`;
+  render();
+}
+
+function endGame(won) {
+  state.phase = 'over';
+  const { shots, hits } = state.stats;
+  const rate = shots ? Math.round(hits / shots * 100) : 0;
+  state.status = won ? 'Gewonnen! Alle gegnerischen Schiffe sind versenkt.' : 'Verloren. Deine Flotte ist versenkt.';
+  render();
+  $('endTitle').textContent = won ? 'Gewonnen!' : 'Verloren';
+  $('endText').textContent = `${shots} Schüsse, ${hits} Treffer (${rate} % Trefferquote)`;
+  $('endDialog').showModal();
+}
+
+// ---------- Platzierung ----------
+
+function onPlayerClick(i) {
+  if (state.phase !== 'setup') return;
+  const board = state.player;
+  const s = board.grid[i];
+
+  // Platziertes Schiff anklicken: wieder aufnehmen.
+  if (s !== -1) {
+    state.horiz = board.ships[s].horiz;
+    removeShip(board, s);
+    state.selected = s;
+    render();
+    return;
+  }
+  if (state.selected === null) return;
+
+  const r = Math.floor(i / SIZE), c = i % SIZE;
+  if (!canPlace(board, FLEET[state.selected].len, r, c, state.horiz)) {
+    state.status = 'Dort passt das Schiff nicht.';
+    render();
+    return;
+  }
+  placeShip(board, state.selected, r, c, state.horiz);
+  state.selected = nextUnplaced();
+  state.status = state.selected === null
+    ? 'Flotte komplett. Klicke auf „Spiel starten“.'
+    : `Platziere: ${FLEET[state.selected].name} (${FLEET[state.selected].len})`;
+  render();
+}
+
+function rotate() {
+  if (state.phase !== 'setup') return;
+  state.horiz = !state.horiz;
+  render();
+}
+
+// ---------- Darstellung ----------
+
+function buildBoard(el, onClick) {
+  el.innerHTML = '';
+  const cells = [];
+  const label = text => {
+    const d = document.createElement('div');
+    d.className = 'label';
+    d.textContent = text;
+    el.appendChild(d);
+  };
+  label('');
+  for (let c = 0; c < SIZE; c++) label(COLS[c]);
+  for (let r = 0; r < SIZE; r++) {
+    label(r + 1);
+    for (let c = 0; c < SIZE; c++) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cell';
+      b.dataset.i = idx(r, c);
+      b.setAttribute('aria-label', coord(idx(r, c)));
+      el.appendChild(b);
+      cells.push(b);
+    }
+  }
+  el.addEventListener('click', e => {
+    const b = e.target.closest('.cell');
+    if (b) onClick(+b.dataset.i);
+  });
+  return cells;
+}
+
+const shotClass = { [MISS]: 'miss', [HIT]: 'hit', [SUNK]: 'sunk', [AUTO]: 'auto' };
+
+function previewCells() {
+  if (state.phase !== 'setup' || state.hover === null || state.selected === null) return null;
+  const r = Math.floor(state.hover / SIZE), c = state.hover % SIZE;
+  const len = FLEET[state.selected].len;
+  const ok = canPlace(state.player, len, r, c, state.horiz);
+  const cells = shipCells(len, r, c, state.horiz)
+    .filter(([rr, cc]) => inBounds(rr, cc))
+    .map(([rr, cc]) => idx(rr, cc));
+  return { ok, cells: new Set(cells) };
+}
+
+function renderFleet(el, board, revealUnplaced) {
+  el.innerHTML = '';
+  FLEET.forEach((f, s) => {
+    const ship = board.ships[s];
+    if (!ship && !revealUnplaced) return;
+    const chip = document.createElement('div');
+    chip.className = 'chip' + (ship && ship.sunk ? ' sunk' : '');
+    chip.innerHTML = `<span class="segs">${'<span class="seg"></span>'.repeat(f.len)}</span>${f.name}`;
+    el.appendChild(chip);
+  });
+}
+
+function render() {
+  const { player, enemy, phase } = state;
+  const preview = previewCells();
+
+  $('playerBoard').classList.toggle('placing', phase === 'setup');
+  playerCells.forEach((el, i) => {
+    let cls = 'cell';
+    if (player.grid[i] !== -1) cls += ' ship';
+    if (player.shots[i]) cls += ' ' + shotClass[player.shots[i]];
+    if (i === state.last.player) cls += ' last';
+    if (preview && preview.cells.has(i)) cls += preview.ok ? ' prev-ok' : ' prev-bad';
+    el.className = cls;
+  });
+
+  const targeting = phase === 'battle' && state.turn === 'player';
+  $('enemyBoard').classList.toggle('disabled', phase === 'setup');
+  $('enemyBoard').classList.toggle('target', targeting);
+  enemyCells.forEach((el, i) => {
+    let cls = 'cell';
+    if (enemy.shots[i]) cls += ' ' + shotClass[enemy.shots[i]];
+    else if (targeting) cls += ' open';
+    if (phase === 'over' && enemy.grid[i] !== -1 && enemy.shots[i] === NONE) cls += ' reveal';
+    if (i === state.last.enemy) cls += ' last';
+    el.className = cls;
+    el.disabled = !targeting || enemy.shots[i] !== NONE;
+  });
+
+  $('setup').hidden = phase !== 'setup';
+  $('battleControls').hidden = phase === 'setup';
+  $('status').textContent = state.status;
+
+  // Schiffsauswahl
+  const picker = $('shipPicker');
+  picker.innerHTML = '';
+  FLEET.forEach((f, s) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn ship-pick'
+      + (state.selected === s ? ' selected' : '')
+      + (player.ships[s] ? ' placed' : '');
+    b.innerHTML = `<span class="segs">${'<span class="seg"></span>'.repeat(f.len)}</span>${f.name}`;
+    b.disabled = !!player.ships[s];
+    b.addEventListener('click', () => { state.selected = s; render(); });
+    picker.appendChild(b);
+  });
+  $('rotateBtn').textContent = `Drehen (R): ${state.horiz ? 'waagerecht' : 'senkrecht'}`;
+  $('startBtn').disabled = nextUnplaced() !== null;
+
+  renderFleet($('playerFleet'), player, false);
+  renderFleet($('enemyFleet'), enemy, phase !== 'setup');
+
+  const sunkCount = b => b.ships.filter(s => s && s.sunk).length;
+  $('playerInfo').textContent = phase === 'setup' ? '' : `${sunkCount(player)}/${FLEET.length} verloren`;
+  $('enemyInfo').textContent = phase === 'setup' ? '' : `${sunkCount(enemy)}/${FLEET.length} versenkt`;
+
+  $('log').innerHTML = state.log.map(t => `<li>${t}</li>`).join('');
+}
+
+// ---------- Initialisierung ----------
+
+const playerCells = buildBoard($('playerBoard'), i => onPlayerClick(i));
+const enemyCells = buildBoard($('enemyBoard'), i => onEnemyClick(i));
+
+$('playerBoard').addEventListener('mouseover', e => {
+  const b = e.target.closest('.cell');
+  if (!b || state.phase !== 'setup') return;
+  const i = +b.dataset.i;
+  if (state.hover !== i) { state.hover = i; render(); }
+});
+$('playerBoard').addEventListener('mouseleave', () => {
+  if (state.hover !== null) { state.hover = null; render(); }
+});
+$('playerBoard').addEventListener('contextmenu', e => {
+  if (state.phase !== 'setup') return;
+  e.preventDefault();
+  rotate();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'r' || e.key === 'R') rotate();
+});
+
+$('rotateBtn').addEventListener('click', rotate);
+$('randomBtn').addEventListener('click', () => {
+  randomFleet(state.player);
+  state.selected = null;
+  state.status = 'Flotte zufällig platziert. Klicke auf „Spiel starten“ oder verschiebe Schiffe.';
+  render();
+});
+$('clearBtn').addEventListener('click', () => {
+  clearBoard(state.player);
+  state.selected = 0;
+  state.status = 'Feld geleert. Platziere deine Schiffe.';
+  render();
+});
+$('startBtn').addEventListener('click', startBattle);
+$('restartBtn').addEventListener('click', newGame);
+$('againBtn').addEventListener('click', newGame);
+
+$('difficulty').addEventListener('change', e => { state.difficulty = e.target.value; });
+$('extraTurn').addEventListener('change', e => { state.rules.extraTurn = e.target.checked; });
+$('noTouch').addEventListener('change', e => {
+  state.rules.noTouch = e.target.checked;
+  // Bisherige Platzierung kann unter der neuen Regel ungültig sein.
+  clearBoard(state.player);
+  state.selected = 0;
+  state.status = 'Regel geändert, Feld geleert. Platziere deine Schiffe neu.';
+  render();
+});
+
+newGame();
+</script>
+</body>
+</html>
