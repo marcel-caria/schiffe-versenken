@@ -113,11 +113,6 @@
   .panel-head h2 { font-size: .85rem; margin: 0; }
 
   .setup { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .settings { color: var(--muted); font-size: .85rem; }
-  .settings summary { cursor: pointer; padding: 6px 4px; }
-  .settings[open] { flex-basis: 100%; }
-  .settings-body { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 2px 4px 4px; }
-  .settings label { display: flex; align-items: center; gap: 6px; }
 
   .btn {
     background: var(--surface);
@@ -269,19 +264,10 @@
   <section id="setup" class="setup">
     <button class="btn" id="randomBtn" type="button">Neu verteilen</button>
     <button class="btn primary" id="startBtn" type="button">Spiel starten</button>
-    <details class="settings" id="settings">
-      <summary>Regeln</summary>
-      <div class="settings-body">
-        <label>Gegner
-          <select id="difficulty">
-            <option value="easy">Leicht</option>
-            <option value="hard" selected>Schwer</option>
-          </select>
-        </label>
-        <label><input type="checkbox" id="noTouch" checked> Schiffe dürfen sich nicht berühren</label>
-        <label><input type="checkbox" id="extraTurn" checked> Nach Treffer nochmal schießen</label>
-      </div>
-    </details>
+    <select id="difficulty" class="btn" aria-label="Stärke des Computers">
+      <option value="easy">KI leicht</option>
+      <option value="hard" selected>KI schwer</option>
+    </select>
   </section>
 
   <div class="boards" id="boards">
@@ -357,12 +343,12 @@ function dirCells(len, r, c, dir) {
   return cells;
 }
 
+// Schiffe dürfen sich nicht berühren, auch nicht diagonal.
 function canPlace(board, cells) {
-  const reach = state.rules.noTouch ? 1 : 0;
   for (const [rr, cc] of cells) {
     if (!inBounds(rr, cc)) return false;
-    for (let dr = -reach; dr <= reach; dr++) {
-      for (let dc = -reach; dc <= reach; dc++) {
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
         const nr = rr + dr, nc = cc + dc;
         if (inBounds(nr, nc) && board.grid[idx(nr, nc)] !== -1) return false;
       }
@@ -435,11 +421,9 @@ function shoot(board, i) {
 
   ship.sunk = true;
   for (const j of ship.cells) board.shots[j] = SUNK;
-  // Wenn Schiffe sich nicht berühren dürfen, ist das Wasser rundherum sicher leer.
-  if (state.rules.noTouch) {
-    for (const j of ship.cells) {
-      for (const n of neighbors8(j)) if (board.shots[n] === NONE) board.shots[n] = AUTO;
-    }
+  // Schiffe berühren sich nie, also ist das Wasser rundherum sicher leer.
+  for (const j of ship.cells) {
+    for (const n of neighbors8(j)) if (board.shots[n] === NONE) board.shots[n] = AUTO;
   }
   return { result: 'sunk', ship };
 }
@@ -481,8 +465,8 @@ function aiPick(board) {
           }
           if (!valid) continue;
 
-          // Ohne Berührung kann kein fremder Treffer direkt neben dem Schiff liegen.
-          if (state.rules.noTouch && hits.length) {
+          // Schiffe berühren sich nie, also kann kein fremder Treffer direkt neben dem Schiff liegen.
+          if (hits.length) {
             const own = new Set(ids);
             const touches = ids.some(i => neighbors8(i).some(n => hitSet.has(n) && !own.has(n)));
             if (touches) continue;
@@ -621,7 +605,7 @@ function setMuted(value) {
 
 // ---------- Spielablauf ----------
 
-const SETUP_HINT = `Schiff ziehen zum Verschieben, ${ICON_ROTATE} tippen zum Drehen.`;
+const SETUP_HINT = `Schiff ziehen = verschieben, ${ICON_ROTATE} = drehen.`;
 
 function newGame() {
   gameCounter++;
@@ -634,7 +618,6 @@ function newGame() {
     dragEnd: 0,
     turn: 'player',
     difficulty: $('difficulty').value,
-    rules: { noTouch: $('noTouch').checked, extraTurn: $('extraTurn').checked },
     stats: { shots: 0, hits: 0 },
     last: { player: null, enemy: null },
     status: SETUP_HINT,
@@ -672,7 +655,8 @@ function onEnemyClick(i) {
   playShot(res, 1);
   if (allSunk(state.enemy)) return endGame(true);
 
-  if (res.result !== 'miss' && state.rules.extraTurn) {
+  // Nach einem Treffer darf man weiterschießen.
+  if (res.result !== 'miss') {
     state.status = `${coord(i)}: ${resultText(res)}! Du darfst nochmal.`;
     render();
     return;
@@ -697,7 +681,8 @@ function aiTurn() {
   playShot(res, 0.6);
   if (allSunk(state.player)) return endGame(false);
 
-  if (res.result !== 'miss' && state.rules.extraTurn) {
+  // Nach einem Treffer darf man weiterschießen.
+  if (res.result !== 'miss') {
     state.status = `Gegner ${coord(i)}: ${resultText(res)}. Er schießt weiter …`;
     render();
     scheduleAi();
@@ -1032,7 +1017,6 @@ window.addEventListener('pointermove', onDragMove);
 window.addEventListener('pointerup', onDragEnd);
 window.addEventListener('pointercancel', onDragEnd);
 window.addEventListener('resize', fitBoards);
-$('settings').addEventListener('toggle', fitBoards);
 
 $('randomBtn').addEventListener('click', () => {
   randomFleet(state.player);
@@ -1047,14 +1031,6 @@ window.addEventListener('pointerdown', () => { if (!muted) audioCtx(); }, { once
 $('againBtn').addEventListener('click', newGame);
 
 $('difficulty').addEventListener('change', e => { state.difficulty = e.target.value; });
-$('extraTurn').addEventListener('change', e => { state.rules.extraTurn = e.target.checked; });
-$('noTouch').addEventListener('change', e => {
-  state.rules.noTouch = e.target.checked;
-  // Bisherige Aufstellung kann unter der neuen Regel ungültig sein.
-  randomFleet(state.player);
-  state.status = `Regel geändert, neu verteilt. ${SETUP_HINT}`;
-  render();
-});
 
 setMuted(muted);
 newGame();
