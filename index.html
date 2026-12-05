@@ -107,9 +107,6 @@
   .btn:disabled { opacity: .5; cursor: not-allowed; }
   select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 
-  .ship-pick { display: flex; align-items: center; gap: 8px; }
-  .ship-pick.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .ship-pick.placed { opacity: .5; }
   .segs { display: flex; gap: 2px; }
   .seg { width: 8px; height: 8px; border-radius: 2px; background: var(--ship); }
 
@@ -142,8 +139,19 @@
   }
   .board.target .cell.open { cursor: crosshair; }
   .board.target .cell.open:hover { background: var(--water-hover); outline: 2px solid var(--accent); }
-  .board.placing .cell { cursor: pointer; }
   .cell.ship { background: var(--ship); }
+  .cell.handle {
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-size: calc(var(--cell) * .55);
+    font-weight: 700;
+    line-height: 1;
+  }
+  .cell.handle:hover { filter: brightness(1.25); }
+  .cell.h-move { cursor: grab; touch-action: none; }
+  .cell.h-rot { cursor: pointer; }
+  .board.dragging, .board.dragging .cell { cursor: grabbing; }
   .cell.reveal { background: var(--ship); opacity: .55; }
   .cell.miss::after, .cell.auto::after {
     content: "";
@@ -210,12 +218,9 @@
   <div id="status" class="status" role="status" aria-live="polite"></div>
 
   <section id="setup" class="panel setup">
-    <div class="row" id="shipPicker"></div>
     <div class="row">
-      <button class="btn" id="rotateBtn" type="button">Drehen (R)</button>
-      <button class="btn" id="randomBtn" type="button">Zufällig</button>
-      <button class="btn" id="clearBtn" type="button">Leeren</button>
-      <button class="btn primary" id="startBtn" type="button" disabled>Spiel starten</button>
+      <button class="btn" id="randomBtn" type="button">Neu verteilen</button>
+      <button class="btn primary" id="startBtn" type="button">Spiel starten</button>
     </div>
     <div class="row settings">
       <label>Gegner
@@ -264,13 +269,18 @@ const FLEET = [
   { name: 'U-Boot', len: 3 },
   { name: 'Schnellboot', len: 2 },
 ];
+// Richtungen im Uhrzeigersinn: rechts, unten, links, oben
+const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 const AI_DELAY = 650;
+const ICON_MOVE = '✥';
+const ICON_ROTATE = '↻';
 
 // Werte in board.shots
 const NONE = 0, MISS = 1, HIT = 2, SUNK = 3, AUTO = 4;
 
 const $ = id => document.getElementById(id);
 const idx = (r, c) => r * SIZE + c;
+const rc = i => [Math.floor(i / SIZE), i % SIZE];
 const inBounds = (r, c) => r >= 0 && r < SIZE && c >= 0 && c < SIZE;
 const coord = i => COLS[i % SIZE] + (Math.floor(i / SIZE) + 1);
 const rnd = n => Math.floor(Math.random() * n);
@@ -295,15 +305,17 @@ function clearBoard(board) {
   board.shots.fill(NONE);
 }
 
-function shipCells(len, r, c, horiz) {
+// Zellen als [r, c] vom Bug (r, c) aus in Richtung dir; kann außerhalb des Feldes liegen.
+function dirCells(len, r, c, dir) {
+  const [dr, dc] = DIRS[dir];
   const cells = [];
-  for (let k = 0; k < len; k++) cells.push(horiz ? [r, c + k] : [r + k, c]);
+  for (let k = 0; k < len; k++) cells.push([r + k * dr, c + k * dc]);
   return cells;
 }
 
-function canPlace(board, len, r, c, horiz) {
+function canPlace(board, cells) {
   const reach = state.rules.noTouch ? 1 : 0;
-  for (const [rr, cc] of shipCells(len, r, c, horiz)) {
+  for (const [rr, cc] of cells) {
     if (!inBounds(rr, cc)) return false;
     for (let dr = -reach; dr <= reach; dr++) {
       for (let dc = -reach; dc <= reach; dc++) {
@@ -315,10 +327,11 @@ function canPlace(board, len, r, c, horiz) {
   return true;
 }
 
-function placeShip(board, s, r, c, horiz) {
-  const cells = shipCells(FLEET[s].len, r, c, horiz).map(([rr, cc]) => idx(rr, cc));
-  board.ships[s] = { ...FLEET[s], cells, horiz, hits: 0, sunk: false };
-  for (const i of cells) board.grid[i] = s;
+// cells[0] ist der Bug (Verschiebe-Griff), cells[len - 1] das Heck (Dreh-Griff).
+function placeShip(board, s, cells, dir) {
+  const ids = cells.map(([rr, cc]) => idx(rr, cc));
+  board.ships[s] = { ...FLEET[s], cells: ids, dir, hits: 0, sunk: false };
+  for (const i of ids) board.grid[i] = s;
 }
 
 function removeShip(board, s) {
@@ -333,10 +346,10 @@ function randomFleet(board) {
     for (let s = 0; s < FLEET.length && ok; s++) {
       ok = false;
       for (let t = 0; t < 500; t++) {
-        const horiz = Math.random() < 0.5;
-        const r = rnd(SIZE), c = rnd(SIZE);
-        if (canPlace(board, FLEET[s].len, r, c, horiz)) {
-          placeShip(board, s, r, c, horiz);
+        const dir = rnd(4);
+        const cells = dirCells(FLEET[s].len, rnd(SIZE), rnd(SIZE), dir);
+        if (canPlace(board, cells)) {
+          placeShip(board, s, cells, dir);
           ok = true;
           break;
         }
@@ -347,7 +360,7 @@ function randomFleet(board) {
 }
 
 function neighbors8(i) {
-  const r = Math.floor(i / SIZE), c = i % SIZE, out = [];
+  const [r, c] = rc(i), out = [];
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
       if ((dr || dc) && inBounds(r + dr, c + dc)) out.push(idx(r + dr, c + dc));
@@ -357,7 +370,7 @@ function neighbors8(i) {
 }
 
 function neighbors4(i) {
-  const r = Math.floor(i / SIZE), c = i % SIZE;
+  const [r, c] = rc(i);
   return [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]]
     .filter(([rr, cc]) => inBounds(rr, cc))
     .map(([rr, cc]) => idx(rr, cc));
@@ -411,11 +424,11 @@ function aiPick(board) {
   for (const len of remaining) {
     for (let r = 0; r < SIZE; r++) {
       for (let c = 0; c < SIZE; c++) {
-        for (const horiz of [true, false]) {
-          const cells = shipCells(len, r, c, horiz);
+        // Rechts und unten decken alle Lagen ab; links/oben wären Duplikate.
+        for (const dir of [0, 1]) {
           let valid = true, covered = 0;
           const ids = [];
-          for (const [rr, cc] of cells) {
+          for (const [rr, cc] of dirCells(len, r, c, dir)) {
             if (!inBounds(rr, cc)) { valid = false; break; }
             const i = idx(rr, cc), v = board.shots[i];
             if (v === MISS || v === SUNK || v === AUTO) { valid = false; break; }
@@ -448,6 +461,8 @@ function aiPick(board) {
 
 // ---------- Spielablauf ----------
 
+const SETUP_HINT = `Ziehe ${ICON_MOVE}, um ein Schiff zu verschieben. Tippe ${ICON_ROTATE}, um es im Uhrzeigersinn zu drehen.`;
+
 function newGame() {
   gameCounter++;
   state = {
@@ -455,32 +470,26 @@ function newGame() {
     phase: 'setup',
     player: emptyBoard(),
     enemy: emptyBoard(),
-    selected: 0,
-    horiz: true,
-    hover: null,
+    drag: null,
+    dragEnd: 0,
     turn: 'player',
     difficulty: $('difficulty').value,
     rules: { noTouch: $('noTouch').checked, extraTurn: $('extraTurn').checked },
     stats: { shots: 0, hits: 0 },
     last: { player: null, enemy: null },
     log: [],
-    status: 'Wähle ein Schiff und klicke auf dein Feld, um es zu platzieren. Rechtsklick oder R dreht es.',
+    status: `Deine Flotte ist zufällig verteilt. ${SETUP_HINT}`,
   };
+  randomFleet(state.player);
   if ($('endDialog').open) $('endDialog').close();
   render();
 }
 
-function nextUnplaced() {
-  const i = state.player.ships.findIndex(s => s === null);
-  return i === -1 ? null : i;
-}
-
 function startBattle() {
-  if (nextUnplaced() !== null) return;
+  if (state.phase !== 'setup' || state.drag) return;
   randomFleet(state.enemy);
   state.phase = 'battle';
   state.turn = 'player';
-  state.hover = null;
   state.status = 'Du bist dran. Klicke auf ein Feld beim Gegner.';
   render();
 }
@@ -555,41 +564,108 @@ function endGame(won) {
   $('endDialog').showModal();
 }
 
-// ---------- Platzierung ----------
+// ---------- Aufstellung: Verschieben und Drehen ----------
 
-function onPlayerClick(i) {
-  if (state.phase !== 'setup') return;
-  const board = state.player;
-  const s = board.grid[i];
+function handleAt(i) {
+  const s = state.player.grid[i];
+  if (s === -1) return null;
+  const ship = state.player.ships[s];
+  if (i === ship.cells[0]) return { s, kind: 'move' };
+  if (i === ship.cells[ship.len - 1]) return { s, kind: 'rotate' };
+  return null;
+}
 
-  // Platziertes Schiff anklicken: wieder aufnehmen.
-  if (s !== -1) {
-    state.horiz = board.ships[s].horiz;
-    removeShip(board, s);
-    state.selected = s;
-    render();
-    return;
-  }
-  if (state.selected === null) return;
+function dragCells(drag) {
+  const [r, c] = rc(drag.at);
+  return dirCells(drag.ship.len, r, c, drag.ship.dir);
+}
 
-  const r = Math.floor(i / SIZE), c = i % SIZE;
-  if (!canPlace(board, FLEET[state.selected].len, r, c, state.horiz)) {
-    state.status = 'Dort passt das Schiff nicht.';
-    render();
-    return;
-  }
-  placeShip(board, state.selected, r, c, state.horiz);
-  state.selected = nextUnplaced();
-  state.status = state.selected === null
-    ? 'Flotte komplett. Klicke auf „Spiel starten“.'
-    : `Platziere: ${FLEET[state.selected].name} (${FLEET[state.selected].len})`;
+function cellFromPoint(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const b = el && el.closest('.cell');
+  return b && $('playerBoard').contains(b) ? +b.dataset.i : null;
+}
+
+function onDragStart(e) {
+  if (state.phase !== 'setup' || state.drag) return;
+  const b = e.target.closest('.cell');
+  if (!b) return;
+  const h = handleAt(+b.dataset.i);
+  if (!h || h.kind !== 'move') return;
+
+  e.preventDefault();
+  const ship = state.player.ships[h.s];
+  removeShip(state.player, h.s);
+  state.drag = { s: h.s, ship, pointerId: e.pointerId, at: ship.cells[0] };
+  $('playerBoard').setPointerCapture(e.pointerId);
   render();
 }
 
-function rotate() {
-  if (state.phase !== 'setup') return;
-  state.horiz = !state.horiz;
+function onDragMove(e) {
+  const d = state.drag;
+  if (!d || e.pointerId !== d.pointerId) return;
+  const i = cellFromPoint(e.clientX, e.clientY);
+  if (i !== null && i !== d.at) {
+    d.at = i;
+    render();
+  }
+}
+
+function onDragEnd(e) {
+  const d = state.drag;
+  if (!d || e.pointerId !== d.pointerId) return;
+  state.drag = null;
+  state.dragEnd = Date.now();
+
+  const cells = dragCells(d);
+  const moved = d.at !== d.ship.cells[0];
+  if (e.type === 'pointerup' && canPlace(state.player, cells)) {
+    placeShip(state.player, d.s, cells, d.ship.dir);
+    if (moved) state.status = `${d.ship.name} verschoben.`;
+  } else {
+    placeShip(state.player, d.s, d.ship.cells.map(rc), d.ship.dir);
+    if (moved) state.status = 'Dort passt das Schiff nicht.';
+  }
   render();
+}
+
+// Dreht um die Schiffsmitte. Passt das Ergebnis nicht, wird die nächstgelegene freie Position genommen.
+function rotateShip(s) {
+  const board = state.player;
+  const ship = board.ships[s];
+  const dir = (ship.dir + 1) % 4;
+  const p = Math.floor((ship.len - 1) / 2);
+  const [pr, pc] = rc(ship.cells[p]);
+  const [dr, dc] = DIRS[dir];
+  const r0 = pr - p * dr, c0 = pc - p * dc;
+
+  removeShip(board, s);
+  let best = null;
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      const cells = dirCells(ship.len, r, c, dir);
+      if (!canPlace(board, cells)) continue;
+      const dist = Math.abs(r - r0) + Math.abs(c - c0);
+      if (!best || dist < best.dist) best = { cells, dist };
+    }
+  }
+
+  if (best) {
+    placeShip(board, s, best.cells, dir);
+    state.status = best.dist ? `${ship.name} gedreht und verschoben.` : `${ship.name} gedreht.`;
+  } else {
+    placeShip(board, s, ship.cells.map(rc), ship.dir);
+    state.status = `Für das gedrehte ${ship.name} ist kein Platz.`;
+  }
+  render();
+}
+
+function onPlayerClick(i) {
+  if (state.phase !== 'setup' || state.drag) return;
+  // Das Klick-Ereignis nach dem Loslassen eines gezogenen Schiffs ignorieren.
+  if (Date.now() - state.dragEnd < 300) return;
+  const h = handleAt(i);
+  if (h && h.kind === 'rotate') rotateShip(h.s);
 }
 
 // ---------- Darstellung ----------
@@ -626,22 +702,18 @@ function buildBoard(el, onClick) {
 
 const shotClass = { [MISS]: 'miss', [HIT]: 'hit', [SUNK]: 'sunk', [AUTO]: 'auto' };
 
-function previewCells() {
-  if (state.phase !== 'setup' || state.hover === null || state.selected === null) return null;
-  const r = Math.floor(state.hover / SIZE), c = state.hover % SIZE;
-  const len = FLEET[state.selected].len;
-  const ok = canPlace(state.player, len, r, c, state.horiz);
-  const cells = shipCells(len, r, c, state.horiz)
-    .filter(([rr, cc]) => inBounds(rr, cc))
-    .map(([rr, cc]) => idx(rr, cc));
-  return { ok, cells: new Set(cells) };
+function dragPreview() {
+  if (!state.drag) return null;
+  const cells = dragCells(state.drag);
+  const ok = canPlace(state.player, cells);
+  const ids = cells.filter(([r, c]) => inBounds(r, c)).map(([r, c]) => idx(r, c));
+  return { ok, cells: new Set(ids) };
 }
 
-function renderFleet(el, board, revealUnplaced) {
+function renderFleet(el, board) {
   el.innerHTML = '';
   FLEET.forEach((f, s) => {
     const ship = board.ships[s];
-    if (!ship && !revealUnplaced) return;
     const chip = document.createElement('div');
     chip.className = 'chip' + (ship && ship.sunk ? ' sunk' : '');
     chip.innerHTML = `<span class="segs">${'<span class="seg"></span>'.repeat(f.len)}</span>${f.name}`;
@@ -651,16 +723,26 @@ function renderFleet(el, board, revealUnplaced) {
 
 function render() {
   const { player, enemy, phase } = state;
-  const preview = previewCells();
+  const preview = dragPreview();
 
-  $('playerBoard').classList.toggle('placing', phase === 'setup');
+  $('playerBoard').classList.toggle('dragging', !!state.drag);
   playerCells.forEach((el, i) => {
-    let cls = 'cell';
+    let cls = 'cell', icon = '', label = coord(i);
     if (player.grid[i] !== -1) cls += ' ship';
     if (player.shots[i]) cls += ' ' + shotClass[player.shots[i]];
     if (i === state.last.player) cls += ' last';
     if (preview && preview.cells.has(i)) cls += preview.ok ? ' prev-ok' : ' prev-bad';
+
+    const h = phase === 'setup' && !state.drag ? handleAt(i) : null;
+    if (h) {
+      const name = player.ships[h.s].name;
+      cls += h.kind === 'move' ? ' handle h-move' : ' handle h-rot';
+      icon = h.kind === 'move' ? ICON_MOVE : ICON_ROTATE;
+      label = h.kind === 'move' ? `${name} verschieben` : `${name} drehen`;
+    }
     el.className = cls;
+    el.textContent = icon;
+    el.setAttribute('aria-label', label);
   });
 
   const targeting = phase === 'battle' && state.turn === 'player';
@@ -682,25 +764,8 @@ function render() {
   $('battleControls').hidden = phase === 'setup';
   $('status').textContent = state.status;
 
-  // Schiffsauswahl
-  const picker = $('shipPicker');
-  picker.innerHTML = '';
-  FLEET.forEach((f, s) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'btn ship-pick'
-      + (state.selected === s ? ' selected' : '')
-      + (player.ships[s] ? ' placed' : '');
-    b.innerHTML = `<span class="segs">${'<span class="seg"></span>'.repeat(f.len)}</span>${f.name}`;
-    b.disabled = !!player.ships[s];
-    b.addEventListener('click', () => { state.selected = s; render(); });
-    picker.appendChild(b);
-  });
-  $('rotateBtn').textContent = `Drehen (R): ${state.horiz ? 'waagerecht' : 'senkrecht'}`;
-  $('startBtn').disabled = nextUnplaced() !== null;
-
-  renderFleet($('playerFleet'), player, false);
-  renderFleet($('enemyFleet'), enemy, phase !== 'setup');
+  renderFleet($('playerFleet'), player);
+  renderFleet($('enemyFleet'), enemy);
 
   const sunkCount = b => b.ships.filter(s => s && s.sunk).length;
   $('playerInfo').textContent = phase === 'setup' ? '' : `${sunkCount(player)}/${FLEET.length} verloren`;
@@ -714,35 +779,14 @@ function render() {
 const playerCells = buildBoard($('playerBoard'), i => onPlayerClick(i));
 const enemyCells = buildBoard($('enemyBoard'), i => onEnemyClick(i));
 
-$('playerBoard').addEventListener('mouseover', e => {
-  const b = e.target.closest('.cell');
-  if (!b || state.phase !== 'setup') return;
-  const i = +b.dataset.i;
-  if (state.hover !== i) { state.hover = i; render(); }
-});
-$('playerBoard').addEventListener('mouseleave', () => {
-  if (state.hover !== null) { state.hover = null; render(); }
-});
-$('playerBoard').addEventListener('contextmenu', e => {
-  if (state.phase !== 'setup') return;
-  e.preventDefault();
-  rotate();
-});
-document.addEventListener('keydown', e => {
-  if (e.key === 'r' || e.key === 'R') rotate();
-});
+$('playerBoard').addEventListener('pointerdown', onDragStart);
+$('playerBoard').addEventListener('pointermove', onDragMove);
+$('playerBoard').addEventListener('pointerup', onDragEnd);
+$('playerBoard').addEventListener('pointercancel', onDragEnd);
 
-$('rotateBtn').addEventListener('click', rotate);
 $('randomBtn').addEventListener('click', () => {
   randomFleet(state.player);
-  state.selected = null;
-  state.status = 'Flotte zufällig platziert. Klicke auf „Spiel starten“ oder verschiebe Schiffe.';
-  render();
-});
-$('clearBtn').addEventListener('click', () => {
-  clearBoard(state.player);
-  state.selected = 0;
-  state.status = 'Feld geleert. Platziere deine Schiffe.';
+  state.status = `Flotte neu verteilt. ${SETUP_HINT}`;
   render();
 });
 $('startBtn').addEventListener('click', startBattle);
@@ -753,10 +797,9 @@ $('difficulty').addEventListener('change', e => { state.difficulty = e.target.va
 $('extraTurn').addEventListener('change', e => { state.rules.extraTurn = e.target.checked; });
 $('noTouch').addEventListener('change', e => {
   state.rules.noTouch = e.target.checked;
-  // Bisherige Platzierung kann unter der neuen Regel ungültig sein.
-  clearBoard(state.player);
-  state.selected = 0;
-  state.status = 'Regel geändert, Feld geleert. Platziere deine Schiffe neu.';
+  // Bisherige Aufstellung kann unter der neuen Regel ungültig sein.
+  randomFleet(state.player);
+  state.status = `Regel geändert, Flotte neu verteilt. ${SETUP_HINT}`;
   render();
 });
 
