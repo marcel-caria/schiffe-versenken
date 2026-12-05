@@ -1,0 +1,51 @@
+{
+  "rules": {
+    "games": {
+      "$id": {
+        ".read": "auth != null",
+        ".write": "auth != null && !data.exists() && newData.child('host').val() === auth.uid",
+        ".validate": "$id.matches(/^[a-z0-9]{10}$/)",
+
+        "host": { ".validate": "newData.val() === auth.uid" },
+        "guest": {
+          ".write": "auth != null && !data.exists() && newData.val() === auth.uid && root.child('games').child($id).child('host').val() !== auth.uid"
+        },
+        "created": { ".validate": "newData.val() <= now" },
+
+        "commit": {
+          "$role": {
+            ".write": "!data.exists() && root.child('games').child($id).child($role).val() === auth.uid",
+            ".validate": "newData.isString() && newData.val().length === 64"
+          }
+        },
+        "reveal": {
+          "$role": {
+            ".write": "!data.exists() && root.child('games').child($id).child($role).val() === auth.uid"
+          }
+        },
+        "online": {
+          "$role": {
+            ".write": "root.child('games').child($id).child($role).val() === auth.uid"
+          }
+        },
+
+        "turn": {
+          ".write": "root.child('games').child($id).child('host').val() === auth.uid || root.child('games').child($id).child('guest').val() === auth.uid",
+          ".validate": "newData.val() === 'host' || newData.val() === 'guest'"
+        },
+        "winner": {
+          ".write": "!data.exists() && (root.child('games').child($id).child('host').val() === auth.uid || root.child('games').child($id).child('guest').val() === auth.uid)",
+          ".validate": "newData.val() === 'host' || newData.val() === 'guest'"
+        },
+        "shots": {
+          "$shot": {
+            ".write": "root.child('games').child($id).child('host').val() === auth.uid || root.child('games').child($id).child('guest').val() === auth.uid",
+            ".validate": "newData.hasChildren(['by', 'cell'])"
+          }
+        },
+
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

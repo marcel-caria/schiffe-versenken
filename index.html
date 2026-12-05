@@ -264,10 +264,12 @@
   <section id="setup" class="setup">
     <button class="btn" id="randomBtn" type="button">Neu verteilen</button>
     <button class="btn primary" id="startBtn" type="button">Spiel starten</button>
+    <button class="btn" id="shareBtn" type="button" hidden>Link teilen</button>
     <select id="difficulty" class="btn" aria-label="Stärke des Computers">
       <option value="easy">KI leicht</option>
       <option value="hard" selected>KI schwer</option>
     </select>
+    <button class="btn" id="inviteBtn" type="button">Freund einladen</button>
   </section>
 
   <div class="boards" id="boards">
@@ -276,7 +278,7 @@
       <div id="playerBoard" class="board"></div>
     </section>
     <section class="panel" id="enemyPanel">
-      <div class="panel-head"><h2>Gegner</h2><div id="enemyFleet" class="fleet"></div></div>
+      <div class="panel-head"><h2 id="enemyTitle">Gegner</h2><div id="enemyFleet" class="fleet"></div></div>
       <div id="enemyBoard" class="board"></div>
     </section>
   </div>
@@ -616,6 +618,8 @@ function newGame() {
     enemy: emptyBoard(),
     drag: null,
     dragEnd: 0,
+    mode: 'ai',
+    mp: null,
     turn: 'player',
     difficulty: $('difficulty').value,
     stats: { shots: 0, hits: 0 },
@@ -624,6 +628,7 @@ function newGame() {
   };
   randomFleet(state.player);
   if ($('endDialog').open) $('endDialog').close();
+  $('againBtn').textContent = 'Nochmal spielen';
   render();
 }
 
@@ -644,6 +649,7 @@ function resultText(res) {
 
 
 function onEnemyClick(i) {
+  if (state.mode === 'mp') return mpShoot(i);
   if (state.phase !== 'battle' || state.turn !== 'player') return;
   const res = shoot(state.enemy, i);
   if (!res) return;
@@ -702,6 +708,345 @@ function endGame(won) {
   $('endTitle').textContent = won ? 'Gewonnen!' : 'Verloren';
   $('endText').textContent = `${shots} Schüsse, ${hits} Treffer (${rate} % Trefferquote)`;
   $('endDialog').showModal();
+}
+
+// ---------- Mehrspieler (Firebase Realtime Database) ----------
+// Jede Flotte bleibt auf dem eigenen Gerät. In der Datenbank liegt nur ein SHA-256-Fingerabdruck
+// (Aufstellung + Zufallssalz). Das Gerät des Beschossenen beantwortet jeden Schuss selbst. Am Ende
+// legen beide ihre Aufstellung offen; die Gegenseite prüft Fingerabdruck und alle Antworten.
+
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyDlRp0xI18yMRU7CZmloYY8k7A9MxeRXlU',
+  authDomain: 'schiffe-versenken-ce0f.firebaseapp.com',
+  databaseURL: 'https://schiffe-versenken-ce0f-default-rtdb.europe-west1.firebasedatabase.app',
+  projectId: 'schiffe-versenken-ce0f',
+  appId: '1:182596031473:web:d38d2d90950995e0f06a50',
+};
+const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
+
+let fb = null;
+
+// Lädt Firebase erst bei Bedarf, damit das Spiel gegen die KI ohne Netz funktioniert.
+async function connectFirebase() {
+  if (fb) return fb;
+  const [appMod, authMod, dbMod] = await Promise.all([
+    import(FIREBASE_SDK + 'firebase-app.js'),
+    import(FIREBASE_SDK + 'firebase-auth.js'),
+    import(FIREBASE_SDK + 'firebase-database.js'),
+  ]);
+  const app = appMod.initializeApp(FIREBASE_CONFIG);
+  const auth = authMod.getAuth(app);
+  await auth.authStateReady();
+  const user = auth.currentUser || (await authMod.signInAnonymously(auth)).user;
+  fb = { ...dbMod, db: dbMod.getDatabase(app), uid: user.uid };
+  return fb;
+}
+
+const gameRef = (path = '') => fb.ref(fb.db, `games/${state.mp.id}${path ? '/' + path : ''}`);
+
+function newGameId() {
+  const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789';
+  return [...crypto.getRandomValues(new Uint8Array(10))].map(b => alphabet[b % alphabet.length]).join('');
+}
+
+const randomHex = bytes => [...crypto.getRandomValues(new Uint8Array(bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+
+async function fleetHash(ships, salt) {
+  const data = new TextEncoder().encode(JSON.stringify(ships.map(s => [s.cells, s.dir])) + salt);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Aufstellung und Salz einer Partie lokal sichern, damit ein Neuladen die Partie nicht beendet.
+const secretKey = id => `sv-game-${id}`;
+function loadSecret(id) {
+  try { return JSON.parse(localStorage.getItem(secretKey(id))); } catch { return null; }
+}
+function saveSecret(id, secret) {
+  try { localStorage.setItem(secretKey(id), JSON.stringify(secret)); } catch {}
+}
+
+function placeFleet(board, ships) {
+  clearBoard(board);
+  ships.forEach((s, k) => placeShip(board, k, s.cells.map(rc), s.dir));
+}
+
+function inviteUrl() {
+  return `${location.origin}${location.pathname}?spiel=${state.mp.id}`;
+}
+
+async function shareInvite() {
+  const url = inviteUrl();
+  const text = 'Lust auf eine Runde Schiffe versenken?';
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'Schiffe versenken', text, url });
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+  }
+  window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, '_blank');
+}
+
+async function inviteFriend() {
+  state.status = 'Spiel wird angelegt …';
+  render();
+  try {
+    await connectFirebase();
+    const id = newGameId();
+    await fb.set(fb.ref(fb.db, `games/${id}`), { host: fb.uid, turn: 'host', created: fb.serverTimestamp() });
+    history.replaceState(null, '', `?spiel=${id}`);
+    enterMultiplayer(id, 'host');
+    shareInvite();
+  } catch (e) {
+    console.error(e);
+    state.status = 'Keine Verbindung zum Server. Bitte später nochmal versuchen.';
+    render();
+  }
+}
+
+async function joinGame(id) {
+  state.status = 'Verbinde mit dem Spiel …';
+  render();
+  try {
+    await connectFirebase();
+    const snap = await fb.get(fb.ref(fb.db, `games/${id}`));
+    const g = snap.val();
+    if (!g) return leaveMultiplayer('Dieses Spiel gibt es nicht (mehr). Du spielst gegen die KI.');
+    let role = null;
+    if (g.host === fb.uid) role = 'host';
+    else if (g.guest === fb.uid) role = 'guest';
+    else if (!g.guest) {
+      await fb.set(fb.ref(fb.db, `games/${id}/guest`), fb.uid);
+      role = 'guest';
+    }
+    if (!role) return leaveMultiplayer('Das Spiel ist schon voll. Du spielst gegen die KI.');
+    enterMultiplayer(id, role);
+  } catch (e) {
+    console.error(e);
+    leaveMultiplayer('Beitreten hat nicht geklappt. Du spielst gegen die KI.');
+  }
+}
+
+function enterMultiplayer(id, role) {
+  newGame();
+  state.mode = 'mp';
+  state.mp = {
+    id, role,
+    opp: role === 'host' ? 'guest' : 'host',
+    game: null,
+    secret: loadSecret(id),
+    heard: new Set(),
+    answering: new Set(),
+    loaded: false,
+    shooting: false,
+    myTurn: false,
+    lastText: '',
+    revealed: null,
+    cheat: false,
+    endShown: false,
+  };
+  if (state.mp.secret) placeFleet(state.player, state.mp.secret.ships);
+  fittedPhase = null;
+
+  // Online-Anzeige: bei Verbindungsabbruch entfernt der Server den Eintrag selbst.
+  const online = gameRef(`online/${role}`);
+  fb.onValue(fb.ref(fb.db, '.info/connected'), snap => {
+    if (snap.val() !== true) return;
+    fb.onDisconnect(online).remove();
+    fb.set(online, true);
+  });
+  fb.onValue(gameRef(), snap => {
+    if (state.mode !== 'mp' || state.mp.id !== id) return;
+    state.mp.game = snap.val();
+    syncMultiplayer();
+  });
+  render();
+}
+
+function leaveMultiplayer(message) {
+  history.replaceState(null, '', location.pathname);
+  newGame();
+  if (message) {
+    state.status = message;
+    render();
+  }
+}
+
+function confirmLeave() {
+  if (state.phase !== 'over' && !confirm('Partie wirklich verlassen?')) return;
+  location.href = location.pathname;
+}
+
+async function markReady() {
+  if (state.phase !== 'setup' || state.drag) return;
+  const ships = state.player.ships.map(s => ({ cells: s.cells, dir: s.dir }));
+  const salt = randomHex(16);
+  const hash = await fleetHash(ships, salt);
+  state.mp.secret = { ships, salt };
+  saveSecret(state.mp.id, state.mp.secret);
+  syncMultiplayer();
+  try {
+    await fb.set(gameRef(`commit/${state.mp.role}`), hash);
+  } catch (e) {
+    console.error(e);
+    state.status = 'Speichern fehlgeschlagen. Bitte Seite neu laden.';
+    render();
+  }
+}
+
+function mpShoot(i) {
+  const mp = state.mp;
+  if (!mp.myTurn || mp.shooting || state.enemy.shots[i] !== NONE) return;
+  mp.shooting = true;
+  fb.push(gameRef('shots'), { by: mp.role, cell: i, t: fb.serverTimestamp() })
+    .catch(e => { console.error(e); mp.shooting = false; });
+}
+
+// Trägt eine beantwortete eigene Schussmeldung ins Gegnerfeld ein.
+function applyEnemyResult(shot) {
+  const board = state.enemy;
+  if (shot.result === 'miss') {
+    board.shots[shot.cell] = MISS;
+    return { result: 'miss' };
+  }
+  board.shots[shot.cell] = HIT;
+  if (shot.result !== 'sunk') return { result: 'hit' };
+  const cells = shot.cells || [];
+  board.ships[shot.ship] = { ...FLEET[shot.ship], cells, sunk: true };
+  for (const j of cells) board.shots[j] = SUNK;
+  for (const j of cells) for (const n of neighbors8(j)) if (board.shots[n] === NONE) board.shots[n] = AUTO;
+  return { result: 'sunk', ship: FLEET[shot.ship] };
+}
+
+// Baut den ganzen Spielstand aus der Datenbank neu auf; dadurch übersteht er auch ein Neuladen.
+function syncMultiplayer() {
+  const mp = state.mp, g = mp.game || {};
+  const me = mp.role, opp = mp.opp;
+  const commits = g.commit || {};
+  const hasGuest = !!g.guest;
+  const oppOnline = !!(g.online && g.online[opp]);
+
+  if (!mp.secret) state.phase = 'setup';
+  else if (!commits[opp]) state.phase = 'waiting';
+  else state.phase = g.winner ? 'over' : 'battle';
+
+  // Spielfelder aus allen Schüssen neu aufbauen
+  if (mp.secret) placeFleet(state.player, mp.secret.ships);
+  state.enemy = emptyBoard();
+  state.stats = { shots: 0, hits: 0 };
+  let pendingMine = false, toAnswer = null;
+  const shots = Object.entries(g.shots || {}).sort(([a], [b]) => (a < b ? -1 : 1));
+  for (const [key, shot] of shots) {
+    let res = null, text = '';
+    if (shot.by === opp) {
+      res = shoot(state.player, shot.cell);
+      state.last.player = shot.cell;
+      if (!shot.result && res) toAnswer = { key, res };
+      if (res) text = `Freund ${coord(shot.cell)}: ${resultText(res)}`;
+    } else if (shot.result) {
+      res = applyEnemyResult(shot);
+      state.last.enemy = shot.cell;
+      state.stats.shots++;
+      if (res.result !== 'miss') state.stats.hits++;
+      text = `${coord(shot.cell)}: ${resultText(res)}`;
+    } else {
+      pendingMine = true;
+    }
+    if (res && !mp.heard.has(key)) {
+      mp.heard.add(key);
+      if (mp.loaded) {
+        playShot(res, shot.by === me ? 1 : 0.6);
+        mp.lastText = text;
+      }
+    }
+  }
+  if (!pendingMine) mp.shooting = false;
+
+  // Schuss des Freundes beantworten: Ergebnis, Zugwechsel und ggf. Sieg in einem Schritt.
+  if (toAnswer && mp.secret && !mp.answering.has(toAnswer.key)) {
+    mp.answering.add(toAnswer.key);
+    const { key, res } = toAnswer;
+    const upd = { [`shots/${key}/result`]: res.result, turn: res.result === 'miss' ? me : opp };
+    if (res.result === 'sunk') {
+      upd[`shots/${key}/ship`] = state.player.ships.indexOf(res.ship);
+      upd[`shots/${key}/cells`] = res.ship.cells;
+    }
+    if (allSunk(state.player)) upd.winner = opp;
+    // Erst nach dieser Auswertung schreiben: Firebase meldet die eigene Änderung sofort zurück,
+    // und ein verschachtelter Aufruf würde sonst vom äußeren überschrieben.
+    setTimeout(() => fb.update(gameRef(), upd).catch(e => console.error(e)));
+  }
+
+  mp.myTurn = state.phase === 'battle' && g.turn === me && !pendingMine && !toAnswer && !mp.shooting;
+
+  if (state.phase === 'over') finishMultiplayer(g);
+
+  // Statusmeldung
+  const away = hasGuest && !oppOnline && state.phase !== 'over' ? ' (Freund offline)' : '';
+  if (state.phase === 'setup') {
+    state.status = hasGuest
+      ? `Freund ist da. Flotte aufstellen, dann „Bereit“. ${SETUP_HINT}`
+      : `Lade einen Freund ein. Solange: Flotte aufstellen. ${SETUP_HINT}`;
+  } else if (state.phase === 'waiting') {
+    state.status = hasGuest ? 'Warte, bis dein Freund bereit ist …' : 'Warte, bis dein Freund beitritt …';
+  } else if (state.phase === 'battle') {
+    const turn = mp.myTurn ? 'Du bist dran.' : pendingMine ? 'Warte auf Antwort …' : 'Freund ist dran …';
+    state.status = (mp.lastText ? `${mp.lastText}. ` : '') + turn;
+  }
+  state.status += away;
+  mp.loaded = true;
+  render();
+}
+
+// Spielende: eigene Aufstellung offenlegen, die des Freundes prüfen lassen.
+function finishMultiplayer(g) {
+  const mp = state.mp, me = mp.role, opp = mp.opp;
+  const reveal = g.reveal || {};
+  if (!reveal[me] && !mp.revealing) {
+    mp.revealing = true;
+    setTimeout(() => fb.set(gameRef(`reveal/${me}`), mp.secret).catch(e => console.error(e)));
+  }
+  if (reveal[opp] && !mp.verifying) {
+    mp.verifying = true;
+    verifyOpponent(g, reveal[opp]);
+  }
+  if (mp.revealGrid) state.enemy.grid = mp.revealGrid;
+
+  const won = g.winner === me;
+  const cheatText = mp.cheat ? ' Achtung: Die Antworten deines Freundes passen nicht zu seiner Aufstellung!' : '';
+  state.status = (won ? 'Gewonnen! Alle Schiffe deines Freundes versenkt.' : 'Verloren. Deine Flotte ist versenkt.') + cheatText;
+  if (!mp.endShown) {
+    mp.endShown = true;
+    $('againBtn').textContent = 'Schließen';
+    const { shots, hits } = state.stats;
+    const rate = shots ? Math.round(hits / shots * 100) : 0;
+    $('endTitle').textContent = won ? 'Gewonnen!' : 'Verloren';
+    $('endText').textContent = `${shots} Schüsse, ${hits} Treffer (${rate} % Trefferquote)`;
+    if (!$('endDialog').open) $('endDialog').showModal();
+  }
+}
+
+// Prüft Fingerabdruck und jede Antwort des Freundes gegen seine offengelegte Aufstellung.
+async function verifyOpponent(g, rev) {
+  const mp = state.mp;
+  let ok = false;
+  const check = emptyBoard();
+  try {
+    ok = (await fleetHash(rev.ships, rev.salt)) === (g.commit || {})[mp.opp];
+    placeFleet(check, rev.ships);
+    for (const shot of Object.values(g.shots || {})) {
+      if (shot.by !== mp.role || !shot.result) continue;
+      const res = shoot(check, shot.cell);
+      if (!res || res.result !== shot.result) ok = false;
+    }
+  } catch {
+    ok = false;
+  }
+  mp.cheat = !ok;
+  if (ok) mp.revealGrid = check.grid;
+  syncMultiplayer();
 }
 
 // ---------- Aufstellung: Verschieben und Drehen ----------
@@ -915,7 +1260,7 @@ function renderFleet(el, board) {
 const MIN_CELL = 18, MAX_CELL = 40, GAP = 2;
 function fitBoards() {
   const boards = $('boards');
-  const n = state.phase === 'setup' ? 1 : 2;
+  const n = $('enemyPanel').hidden ? 1 : 2;
   const main = document.querySelector('main');
   const cs = getComputedStyle(main);
   const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
@@ -969,7 +1314,7 @@ function render() {
     el.setAttribute('aria-label', label);
   });
 
-  const targeting = phase === 'battle' && state.turn === 'player';
+  const targeting = phase === 'battle' && (state.mode === 'mp' ? state.mp.myTurn : state.turn === 'player');
   $('enemyBoard').classList.toggle('target', targeting);
   enemyCells.forEach((el, i) => {
     let cls = 'cell';
@@ -983,20 +1328,31 @@ function render() {
 
   // Phase 1 zeigt nur Aufstellung und eigenes Feld, Phase 2 beide Felder ohne Aufstellung.
   // In der Schlacht ist die Phase offensichtlich; der Platz geht an die Statusmeldung.
-  $('phase').textContent = 'Aufstellung';
-  $('phase').hidden = phase !== 'setup';
-  $('setup').hidden = phase !== 'setup';
-  $('enemyPanel').hidden = phase === 'setup';
-  $('restartBtn').hidden = phase === 'setup';
+  const mp = state.mode === 'mp';
+  const arranging = phase === 'setup' || phase === 'waiting';
+  const canShare = mp && state.mp.role === 'host' && !(state.mp.game && state.mp.game.guest);
+  $('phase').textContent = phase === 'waiting' ? 'Warten' : 'Aufstellung';
+  $('phase').hidden = !arranging;
+  $('setup').hidden = !(phase === 'setup' || (phase === 'waiting' && canShare));
+  $('randomBtn').hidden = phase !== 'setup';
+  $('startBtn').hidden = phase !== 'setup';
+  $('startBtn').textContent = mp ? 'Bereit' : 'Spiel starten';
+  $('shareBtn').hidden = !canShare;
+  $('difficulty').hidden = mp;
+  $('inviteBtn').hidden = mp;
+  $('enemyPanel').hidden = arranging;
+  $('enemyTitle').textContent = mp ? 'Freund' : 'Gegner';
+  $('restartBtn').hidden = !mp && phase === 'setup';
+  $('restartBtn').textContent = mp ? 'Verlassen' : 'Neues Spiel';
   $('statusText').textContent = state.status;
 
-  $('playerFleet').hidden = phase === 'setup';
+  $('playerFleet').hidden = arranging;
   renderFleet($('playerFleet'), player);
   renderFleet($('enemyFleet'), enemy);
   renderShipArt();
 
-  // Nur bei Phasenwechsel neu vermessen, nicht bei jedem Zug-Schritt.
-  const fitKey = phase === 'setup' ? 'setup' : 'battle';
+  // Nur neu vermessen, wenn sich sichtbare Bereiche ändern, nicht bei jedem Zug-Schritt.
+  const fitKey = [arranging, mp, $('setup').hidden, canShare].join();
   if (fittedPhase !== fitKey) {
     fittedPhase = fitKey;
     fitBoards();
@@ -1023,17 +1379,22 @@ $('randomBtn').addEventListener('click', () => {
   state.status = `Neu verteilt. ${SETUP_HINT}`;
   render();
 });
-$('startBtn').addEventListener('click', startBattle);
-$('restartBtn').addEventListener('click', newGame);
+$('startBtn').addEventListener('click', () => (state.mode === 'mp' ? markReady() : startBattle()));
+$('inviteBtn').addEventListener('click', inviteFriend);
+$('shareBtn').addEventListener('click', shareInvite);
+$('restartBtn').addEventListener('click', () => (state.mode === 'mp' ? confirmLeave() : newGame()));
 $('soundBtn').addEventListener('click', () => setMuted(!muted));
 // Audio beim ersten Antippen freischalten, damit der erste Schuss schon zu hören ist.
 window.addEventListener('pointerdown', () => { if (!muted) audioCtx(); }, { once: true });
-$('againBtn').addEventListener('click', newGame);
+$('againBtn').addEventListener('click', () => (state.mode === 'mp' ? $('endDialog').close() : newGame()));
 
 $('difficulty').addEventListener('change', e => { state.difficulty = e.target.value; });
 
 setMuted(muted);
 newGame();
+// Einladungslink: ?spiel=<id> tritt der Partie bei (oder kehrt in sie zurück).
+const inviteId = new URLSearchParams(location.search).get('spiel');
+if (inviteId) joinGame(inviteId);
 </script>
 </body>
 </html>
