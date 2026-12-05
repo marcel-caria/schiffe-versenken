@@ -14,6 +14,9 @@
     --water: #dcebf5;
     --water-hover: #c4ddee;
     --ship: #5d6d7a;
+    --hull: #7d8b96;
+    --deck: #a9b5bd;
+    --hull-line: #33404a;
     --hit: #e0533d;
     --sunk: #8f2a1c;
     --miss: #7f97a8;
@@ -34,6 +37,9 @@
       --water: #1b3142;
       --water-hover: #24425a;
       --ship: #8d9ea9;
+      --hull: #8d9ea9;
+      --deck: #c3ced5;
+      --hull-line: #1c2832;
       --hit: #ff6b52;
       --sunk: #b23a28;
       --miss: #6c8797;
@@ -123,7 +129,10 @@
 
   .boards { display: flex; gap: 8px; justify-content: center; align-items: flex-start; }
   .boards[data-layout="stacked"] { flex-direction: column; align-items: center; }
+  /* Ebenen im Spielfeld: Wasser (Zellen) < Schiffsgrafik (z 1) < Markierungen und ↻ (z 2) */
   .board {
+    position: relative;
+    isolation: isolate;
     display: grid;
     grid-template-columns: repeat(11, var(--cell));
     grid-auto-rows: var(--cell);
@@ -149,18 +158,17 @@
     font: inherit;
     color: inherit;
   }
+  .cell::before, .cell::after { z-index: 2; }
   .board.target .cell.open { cursor: crosshair; }
   .board.target .cell.open:hover { background: var(--water-hover); outline: 2px solid var(--accent); }
-  .cell.ship { background: var(--ship); }
   .cell.handle {
     display: grid;
     place-items: center;
-    color: #fff;
     font-size: calc(var(--cell) * .55);
     font-weight: 700;
     line-height: 1;
   }
-  .cell.handle:hover { filter: brightness(1.25); }
+  .cell .icon { position: relative; z-index: 2; color: #fff; text-shadow: 0 0 3px rgb(0 0 0 / .7); }
   .board.arranging .cell.ship { cursor: grab; }
   .board.arranging .cell.h-rot { cursor: pointer; }
   .board.dragging, .board.dragging .cell { cursor: grabbing; }
@@ -176,8 +184,6 @@
     background: var(--miss);
   }
   .cell.auto::after { opacity: .4; }
-  .cell.hit { background: var(--hit); }
-  .cell.sunk { background: var(--sunk); }
   .cell.hit::after, .cell.sunk::after {
     content: "✕";
     position: absolute;
@@ -188,9 +194,42 @@
     font-weight: 700;
     font-size: calc(var(--cell) * .5);
   }
-  .cell.last { box-shadow: inset 0 0 0 2px var(--text); }
+  /* Gegnerfeld: Treffer färben die ganze Zelle. */
+  #enemyBoard .cell.hit { background: var(--hit); }
+  #enemyBoard .cell.sunk { background: var(--sunk); }
+  /* Eigenes Feld: Treffer als Markierung auf der Schiffsgrafik. */
+  #playerBoard .cell.hit::after, #playerBoard .cell.sunk::after {
+    inset: 16%;
+    border-radius: 50%;
+    background: var(--hit);
+    font-size: calc(var(--cell) * .38);
+    box-shadow: 0 0 0 2px rgb(0 0 0 / .25);
+  }
+  .cell.last::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 4px;
+    box-shadow: inset 0 0 0 2px var(--text);
+  }
   .cell.prev-ok { background: var(--ok); opacity: .75; }
   .cell.prev-bad { background: var(--bad); opacity: .6; }
+
+  /* Schiffsgrafik: in Grundlage mit Bug nach rechts gezeichnet und um das erste Feld gedreht. */
+  .ships-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+  .ship-art {
+    position: absolute;
+    height: var(--cell);
+    overflow: visible;
+    transform-origin: calc(var(--cell) / 2) 50%;
+  }
+  .ship-art .hull { fill: var(--hull); stroke: var(--hull-line); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .ship-art .deck { fill: var(--deck); }
+  .ship-art .turret { fill: var(--hull-line); }
+  .ship-art .gun { fill: var(--hull-line); }
+  .ship-art .funnel { fill: var(--hull-line); }
+  .ship-art.sunk .hull { fill: var(--sunk); }
+  .ship-art.sunk { opacity: .75; }
 
   /* Flottenstand als Mini-Balken: ein Balken pro Schiff, versenkte blass rot. */
   .fleet { display: flex; gap: 5px; align-items: center; }
@@ -260,11 +299,11 @@
 const SIZE = 10;
 const COLS = 'ABCDEFGHIJ';
 const FLEET = [
-  { name: 'Schlachtschiff', len: 5 },
-  { name: 'Kreuzer', len: 4 },
-  { name: 'Zerstörer', len: 3 },
-  { name: 'U-Boot', len: 3 },
-  { name: 'Schnellboot', len: 2 },
+  { name: 'Schlachtschiff', len: 5, kind: 'battleship' },
+  { name: 'Kreuzer', len: 4, kind: 'cruiser' },
+  { name: 'Zerstörer', len: 3, kind: 'destroyer' },
+  { name: 'U-Boot', len: 3, kind: 'submarine' },
+  { name: 'Schnellboot', len: 2, kind: 'speedboat' },
 ];
 // Richtungen im Uhrzeigersinn: rechts, unten, links, oben
 const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
@@ -782,6 +821,53 @@ function onPlayerClick(i) {
   if (s !== null) rotateShip(s);
 }
 
+// ---------- Schiffsgrafik ----------
+// Draufsichten in Einheiten von 100 pro Feld (Höhe 100), Bug zeigt nach +x.
+
+function hullPath(W, stern, mid) {
+  return `M6 ${50 - stern} L${W * 0.28} ${50 - mid} L${W * 0.64} ${50 - mid} `
+    + `Q${W * 0.9} ${50 - mid * 0.85} ${W - 3} 50 Q${W * 0.9} ${50 + mid * 0.85} ${W * 0.64} ${50 + mid} `
+    + `L${W * 0.28} ${50 + mid} L6 ${50 + stern} Q2 50 6 ${50 - stern} Z`;
+}
+
+// Geschützturm mit Doppelrohr, Rohre zum Bug oder zum Heck.
+function turret(x, toBow, r = 12) {
+  const len = r + 18, gx = toBow ? x : x - len;
+  return `<rect class="gun" x="${gx}" y="44.5" width="${len}" height="3.5" rx="1.5"/>`
+    + `<rect class="gun" x="${gx}" y="52" width="${len}" height="3.5" rx="1.5"/>`
+    + `<circle class="turret" cx="${x}" cy="50" r="${r}"/>`;
+}
+const deck = (x, w, h, rx = 6) => `<rect class="deck" x="${x}" y="${50 - h / 2}" width="${w}" height="${h}" rx="${rx}"/>`;
+const funnel = (x, rx = 11, ry = 8) => `<ellipse class="funnel" cx="${x}" cy="50" rx="${rx}" ry="${ry}"/>`;
+const hull = d => `<path class="hull" d="${d}"/>`;
+
+const SHIP_ART = {
+  battleship: () => hull(hullPath(500, 24, 38))
+    + deck(150, 150, 40, 8) + deck(300, 26, 28, 4) + funnel(205, 16, 10) + funnel(250, 12, 8)
+    + turret(400, true) + turret(345, true) + turret(105, false) + turret(52, false, 10),
+  cruiser: () => hull(hullPath(400, 22, 35))
+    + deck(125, 115, 34, 7) + deck(248, 18, 24, 4) + funnel(165, 11, 8) + funnel(205, 11, 8)
+    + turret(325, true, 11) + turret(282, true, 10) + turret(80, false, 11),
+  destroyer: () => hull(hullPath(300, 20, 31))
+    + deck(95, 85, 32, 6) + funnel(125, 10, 8) + funnel(155, 10, 8)
+    + turret(232, true, 10) + turret(55, false, 9),
+  submarine: () => `<rect class="gun" x="14" y="27" width="8" height="46" rx="3"/>`
+    + hull('M14 50 Q14 30 45 27 L215 27 Q290 33 294 50 Q290 67 215 73 L45 73 Q14 70 14 50 Z')
+    + `<rect class="deck" x="128" y="39" width="52" height="22" rx="11"/>`,
+  speedboat: () => hull(hullPath(200, 18, 29))
+    + deck(50, 62, 32, 7) + turret(148, true, 9),
+};
+
+function renderShipArt() {
+  shipsLayer.innerHTML = state.player.ships.filter(Boolean).map(ship => {
+    const [r, c] = rc(ship.cells[0]);
+    const L = ship.len;
+    const style = `left: calc(${c + 1} * (var(--cell) + 2px)); top: calc(${r + 1} * (var(--cell) + 2px)); `
+      + `width: calc(${L} * var(--cell) + ${(L - 1) * 2}px); transform: rotate(${ship.dir * 90}deg)`;
+    return `<svg class="ship-art${ship.sunk ? ' sunk' : ''}" viewBox="0 0 ${L * 100} 100" preserveAspectRatio="none" aria-hidden="true" style="${style}">${SHIP_ART[ship.kind]()}</svg>`;
+  }).join('');
+}
+
 // ---------- Darstellung ----------
 
 function buildBoard(el, onClick) {
@@ -884,7 +970,7 @@ function render() {
       label = `${player.ships[player.grid[i]].name} verschieben`;
     }
     el.className = cls;
-    el.textContent = icon;
+    el.innerHTML = icon ? `<span class="icon">${icon}</span>` : '';
     el.setAttribute('aria-label', label);
   });
 
@@ -910,6 +996,7 @@ function render() {
   $('playerFleet').hidden = phase === 'setup';
   renderFleet($('playerFleet'), player);
   renderFleet($('enemyFleet'), enemy);
+  renderShipArt();
 
   // Nur bei Phasenwechsel neu vermessen, nicht bei jedem Zug-Schritt.
   const fitKey = phase === 'setup' ? 'setup' : 'battle';
@@ -922,6 +1009,9 @@ function render() {
 // ---------- Initialisierung ----------
 
 const playerCells = buildBoard($('playerBoard'), i => onPlayerClick(i));
+const shipsLayer = document.createElement('div');
+shipsLayer.className = 'ships-layer';
+$('playerBoard').appendChild(shipsLayer);
 const enemyCells = buildBoard($('enemyBoard'), i => onEnemyClick(i));
 
 $('playerBoard').addEventListener('pointerdown', onDragStart);
