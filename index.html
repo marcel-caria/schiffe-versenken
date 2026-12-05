@@ -24,7 +24,7 @@
     --accent-text: #ffffff;
     --ok: #3a9a5b;
     --bad: #d04a3a;
-    --cell: clamp(24px, calc((100vw - 64px) / 11), 38px);
+    --cell: 30px;
     color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
@@ -87,6 +87,13 @@
     font-size: .9rem;
     line-height: 1.3;
     font-weight: 600;
+  }
+  /* Längere Meldungen enden nach zwei Zeilen mit „…“ statt abgeschnitten zu werden. */
+  .status span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
   }
 
   .panel {
@@ -254,7 +261,7 @@
 <main>
   <div class="topbar">
     <span id="phase" class="phase"></span>
-    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <div id="status" class="status" role="status" aria-live="polite"><span id="statusText"></span></div>
     <button class="btn small" id="restartBtn" type="button" hidden>Neues Spiel</button>
     <button class="btn small" id="soundBtn" type="button" aria-label="Ton ausschalten">🔊</button>
   </div>
@@ -296,7 +303,9 @@
 </dialog>
 
 <script>
-const SIZE = 10;
+// Spielfeld: 10 Spalten × 9 Zeilen (eine Zeile weniger als klassisch, damit es aufs Handy passt).
+const WIDTH = 10, HEIGHT = 9;
+const N = WIDTH * HEIGHT;
 const COLS = 'ABCDEFGHIJ';
 const FLEET = [
   { name: 'Schlachtschiff', len: 5, kind: 'battleship' },
@@ -314,10 +323,10 @@ const ICON_ROTATE = '↻';
 const NONE = 0, MISS = 1, HIT = 2, SUNK = 3, AUTO = 4;
 
 const $ = id => document.getElementById(id);
-const idx = (r, c) => r * SIZE + c;
-const rc = i => [Math.floor(i / SIZE), i % SIZE];
-const inBounds = (r, c) => r >= 0 && r < SIZE && c >= 0 && c < SIZE;
-const coord = i => COLS[i % SIZE] + (Math.floor(i / SIZE) + 1);
+const idx = (r, c) => r * WIDTH + c;
+const rc = i => [Math.floor(i / WIDTH), i % WIDTH];
+const inBounds = (r, c) => r >= 0 && r < HEIGHT && c >= 0 && c < WIDTH;
+const coord = i => COLS[i % WIDTH] + (Math.floor(i / WIDTH) + 1);
 const rnd = n => Math.floor(Math.random() * n);
 const pick = arr => arr[rnd(arr.length)];
 
@@ -329,8 +338,8 @@ let gameCounter = 0;
 function emptyBoard() {
   return {
     ships: new Array(FLEET.length).fill(null),
-    grid: new Array(SIZE * SIZE).fill(-1),
-    shots: new Array(SIZE * SIZE).fill(NONE),
+    grid: new Array(N).fill(-1),
+    shots: new Array(N).fill(NONE),
   };
 }
 
@@ -382,7 +391,7 @@ function randomFleet(board) {
       ok = false;
       for (let t = 0; t < 500; t++) {
         const dir = rnd(4);
-        const cells = dirCells(FLEET[s].len, rnd(SIZE), rnd(SIZE), dir);
+        const cells = dirCells(FLEET[s].len, rnd(HEIGHT), rnd(WIDTH), dir);
         if (canPlace(board, cells)) {
           placeShip(board, s, cells, dir);
           ok = true;
@@ -441,7 +450,7 @@ const allSunk = board => board.ships.every(s => s && s.sunk);
 
 function aiPick(board) {
   const open = [], hits = [];
-  for (let i = 0; i < SIZE * SIZE; i++) {
+  for (let i = 0; i < N; i++) {
     if (board.shots[i] === NONE) open.push(i);
     else if (board.shots[i] === HIT) hits.push(i);
   }
@@ -452,13 +461,13 @@ function aiPick(board) {
   }
 
   // Schwer: Wahrscheinlichkeitskarte über alle noch möglichen Schiffspositionen.
-  const score = new Array(SIZE * SIZE).fill(0);
+  const score = new Array(N).fill(0);
   const remaining = board.ships.filter(s => !s.sunk).map(s => s.len);
   const hitSet = new Set(hits);
 
   for (const len of remaining) {
-    for (let r = 0; r < SIZE; r++) {
-      for (let c = 0; c < SIZE; c++) {
+    for (let r = 0; r < HEIGHT; r++) {
+      for (let c = 0; c < WIDTH; c++) {
         // Rechts und unten decken alle Lagen ab; links/oben wären Duplikate.
         for (const dir of [0, 1]) {
           let valid = true, covered = 0;
@@ -640,7 +649,7 @@ function startBattle() {
   randomFleet(state.enemy);
   state.phase = 'battle';
   state.turn = 'player';
-  state.status = 'Du bist dran: Feld beim Gegner antippen.';
+  state.status = 'Du bist dran: Gegnerfeld antippen.';
   render();
 }
 
@@ -668,7 +677,7 @@ function onEnemyClick(i) {
     render();
     return;
   }
-  state.status = `${coord(i)}: ${resultText(res)}. Der Gegner zielt …`;
+  state.status = `${coord(i)}: ${resultText(res)}. Gegner zielt …`;
   state.turn = 'ai';
   render();
   scheduleAi();
@@ -689,13 +698,13 @@ function aiTurn() {
   if (allSunk(state.player)) return endGame(false);
 
   if (res.result !== 'miss' && state.rules.extraTurn) {
-    state.status = `Gegner auf ${coord(i)}: ${resultText(res)}. Er schießt nochmal …`;
+    state.status = `Gegner ${coord(i)}: ${resultText(res)}. Er schießt weiter …`;
     render();
     scheduleAi();
     return;
   }
   state.turn = 'player';
-  state.status = `Gegner auf ${coord(i)}: ${resultText(res)}. Du bist dran.`;
+  state.status = `Gegner ${coord(i)}: ${resultText(res)}. Du bist dran.`;
   render();
 }
 
@@ -703,7 +712,7 @@ function endGame(won) {
   state.phase = 'over';
   const { shots, hits } = state.stats;
   const rate = shots ? Math.round(hits / shots * 100) : 0;
-  state.status = won ? 'Gewonnen! Alle gegnerischen Schiffe sind versenkt.' : 'Verloren. Deine Flotte ist versenkt.';
+  state.status = won ? 'Gewonnen! Alle Gegnerschiffe versenkt.' : 'Verloren. Deine Flotte ist versenkt.';
   render();
   $('endTitle').textContent = won ? 'Gewonnen!' : 'Verloren';
   $('endText').textContent = `${shots} Schüsse, ${hits} Treffer (${rate} % Trefferquote)`;
@@ -794,8 +803,8 @@ function rotateShip(s) {
 
   removeShip(board, s);
   let best = null;
-  for (let r = 0; r < SIZE; r++) {
-    for (let c = 0; c < SIZE; c++) {
+  for (let r = 0; r < HEIGHT; r++) {
+    for (let c = 0; c < WIDTH; c++) {
       const cells = dirCells(ship.len, r, c, dir);
       if (!canPlace(board, cells)) continue;
       const dist = Math.abs(r - r0) + Math.abs(c - c0);
@@ -880,10 +889,10 @@ function buildBoard(el, onClick) {
     el.appendChild(d);
   };
   label('');
-  for (let c = 0; c < SIZE; c++) label(COLS[c]);
-  for (let r = 0; r < SIZE; r++) {
+  for (let c = 0; c < WIDTH; c++) label(COLS[c]);
+  for (let r = 0; r < HEIGHT; r++) {
     label(r + 1);
-    for (let c = 0; c < SIZE; c++) {
+    for (let c = 0; c < WIDTH; c++) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'cell';
@@ -927,7 +936,8 @@ function fitBoards() {
   const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
   const boardGap = parseFloat(getComputedStyle(boards).gap) || 0;
   const probe = 20;
-  const grid = 11 * probe + 10 * GAP;
+  const gridW = (WIDTH + 1) * probe + WIDTH * GAP;
+  const gridH = (HEIGHT + 1) * probe + HEIGHT * GAP;
   document.documentElement.style.setProperty('--cell', probe + 'px');
 
   let best = null;
@@ -935,10 +945,10 @@ function fitBoards() {
     boards.dataset.layout = layout;
     const rows = layout === 'stacked' ? n : 1, cols = n / rows;
     const panel = $('playerBoard').closest('.panel');
-    const overV = main.offsetHeight - rows * grid;
-    const overH = padX + cols * (panel.offsetWidth - grid) + (cols - 1) * boardGap;
-    const byH = (window.innerHeight - overV - rows * 10 * GAP) / (11 * rows);
-    const byW = (Math.min(document.documentElement.clientWidth, 960) - overH - cols * 10 * GAP) / (11 * cols);
+    const overV = main.offsetHeight - rows * gridH;
+    const overH = padX + cols * (panel.offsetWidth - gridW) + (cols - 1) * boardGap;
+    const byH = (window.innerHeight - overV - rows * HEIGHT * GAP) / ((HEIGHT + 1) * rows);
+    const byW = (Math.min(document.documentElement.clientWidth, 960) - overH - cols * WIDTH * GAP) / ((WIDTH + 1) * cols);
     const cell = Math.floor(Math.min(byH, byW, MAX_CELL));
     if (!best || cell > best.cell) best = { layout, cell };
   }
@@ -987,11 +997,13 @@ function render() {
   });
 
   // Phase 1 zeigt nur Aufstellung und eigenes Feld, Phase 2 beide Felder ohne Aufstellung.
-  $('phase').textContent = phase === 'setup' ? 'Aufstellung' : 'Schlacht';
+  // In der Schlacht ist die Phase offensichtlich; der Platz geht an die Statusmeldung.
+  $('phase').textContent = 'Aufstellung';
+  $('phase').hidden = phase !== 'setup';
   $('setup').hidden = phase !== 'setup';
   $('enemyPanel').hidden = phase === 'setup';
   $('restartBtn').hidden = phase === 'setup';
-  $('status').textContent = state.status;
+  $('statusText').textContent = state.status;
 
   $('playerFleet').hidden = phase === 'setup';
   renderFleet($('playerFleet'), player);

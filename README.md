@@ -8,7 +8,7 @@ Lokal über einen Webserver starten (z. B. `npx serve`), da Browser die Sounds �
 
 ## Regeln
 
-- 10×10-Feld, Flotte aus 5 Schiffen (Längen 5, 4, 3, 3, 2)
+- 10×9-Feld (eine Zeile weniger als klassisch, damit es aufs Handy passt), Flotte aus 5 Schiffen (Längen 5, 4, 3, 3, 2)
 - Optional: Schiffe dürfen sich nicht berühren (auch nicht diagonal)
 - Optional: Nach einem Treffer darf man nochmal schießen
 
