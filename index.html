@@ -149,8 +149,8 @@
     line-height: 1;
   }
   .cell.handle:hover { filter: brightness(1.25); }
-  .cell.h-move { cursor: grab; }
-  .cell.h-rot { cursor: pointer; }
+  .board.arranging .cell.ship { cursor: grab; }
+  .board.arranging .cell.h-rot { cursor: pointer; }
   .board.dragging, .board.dragging .cell { cursor: grabbing; }
   /* Während der Aufstellung darf eine Geste auf dem eigenen Feld nie die Seite scrollen,
      sonst bricht Firefox für Android das Ziehen ab. */
@@ -275,7 +275,6 @@ const FLEET = [
 // Richtungen im Uhrzeigersinn: rechts, unten, links, oben
 const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 const AI_DELAY = 650;
-const ICON_MOVE = '✥';
 const ICON_ROTATE = '↻';
 
 // Werte in board.shots
@@ -464,7 +463,7 @@ function aiPick(board) {
 
 // ---------- Spielablauf ----------
 
-const SETUP_HINT = `Ziehe ${ICON_MOVE}, um ein Schiff zu verschieben. Tippe ${ICON_ROTATE}, um es im Uhrzeigersinn zu drehen.`;
+const SETUP_HINT = `Ziehe ein Schiff, um es zu verschieben. Tippe ${ICON_ROTATE} in seiner Mitte, um es im Uhrzeigersinn zu drehen.`;
 
 function newGame() {
   gameCounter++;
@@ -569,18 +568,21 @@ function endGame(won) {
 
 // ---------- Aufstellung: Verschieben und Drehen ----------
 
-function handleAt(i) {
+// Drehpunkt: Mittelfeld, bei gerader Länge das Feld direkt vor der Mitte.
+const pivotIndex = len => Math.floor((len - 1) / 2);
+
+function rotateHandleAt(i) {
   const s = state.player.grid[i];
   if (s === -1) return null;
   const ship = state.player.ships[s];
-  if (i === ship.cells[0]) return { s, kind: 'move' };
-  if (i === ship.cells[ship.len - 1]) return { s, kind: 'rotate' };
-  return null;
+  return i === ship.cells[pivotIndex(ship.len)] ? s : null;
 }
 
+// Das Schiff bleibt am angefassten Feld (grab) unter dem Finger.
 function dragCells(drag) {
   const [r, c] = rc(drag.at);
-  return dirCells(drag.ship.len, r, c, drag.ship.dir);
+  const [dr, dc] = DIRS[drag.ship.dir];
+  return dirCells(drag.ship.len, r - drag.grab * dr, c - drag.grab * dc, drag.ship.dir);
 }
 
 function cellFromPoint(x, y) {
@@ -589,38 +591,43 @@ function cellFromPoint(x, y) {
   return b && $('playerBoard').contains(b) ? +b.dataset.i : null;
 }
 
+// Ein Schiff kann an jedem Feld angefasst werden. Erst wenn der Zeiger ein anderes Feld
+// erreicht, wird daraus ein Zug; sonst bleibt es ein Tippen (das auf ↻ dreht).
 function onDragStart(e) {
   if (state.phase !== 'setup' || state.drag) return;
   const b = e.target.closest('.cell');
   if (!b) return;
-  const h = handleAt(+b.dataset.i);
-  if (!h || h.kind !== 'move') return;
+  const i = +b.dataset.i;
+  const s = state.player.grid[i];
+  if (s === -1) return;
 
   e.preventDefault();
-  const ship = state.player.ships[h.s];
-  removeShip(state.player, h.s);
-  state.drag = { s: h.s, ship, pointerId: e.pointerId, at: ship.cells[0] };
-  render();
+  const ship = state.player.ships[s];
+  state.drag = { s, ship, pointerId: e.pointerId, grab: ship.cells.indexOf(i), at: i, started: false };
 }
 
 function onDragMove(e) {
   const d = state.drag;
   if (!d || e.pointerId !== d.pointerId) return;
   const i = cellFromPoint(e.clientX, e.clientY);
-  if (i !== null && i !== d.at) {
-    d.at = i;
-    render();
+  if (i === null || i === d.at) return;
+  if (!d.started) {
+    d.started = true;
+    removeShip(state.player, d.s);
   }
+  d.at = i;
+  render();
 }
 
 function onDragEnd(e) {
   const d = state.drag;
   if (!d || e.pointerId !== d.pointerId) return;
   state.drag = null;
+  if (!d.started) return;
   state.dragEnd = Date.now();
 
   const cells = dragCells(d);
-  const moved = d.at !== d.ship.cells[0];
+  const moved = d.at !== d.ship.cells[d.grab];
   if (e.type === 'pointerup' && canPlace(state.player, cells)) {
     placeShip(state.player, d.s, cells, d.ship.dir);
     if (moved) state.status = `${d.ship.name} verschoben.`;
@@ -631,12 +638,12 @@ function onDragEnd(e) {
   render();
 }
 
-// Dreht um die Schiffsmitte. Passt das Ergebnis nicht, wird die nächstgelegene freie Position genommen.
+// Dreht um den Drehpunkt. Passt das Ergebnis nicht, wird die nächstgelegene freie Position genommen.
 function rotateShip(s) {
   const board = state.player;
   const ship = board.ships[s];
   const dir = (ship.dir + 1) % 4;
-  const p = Math.floor((ship.len - 1) / 2);
+  const p = pivotIndex(ship.len);
   const [pr, pc] = rc(ship.cells[p]);
   const [dr, dc] = DIRS[dir];
   const r0 = pr - p * dr, c0 = pc - p * dc;
@@ -666,8 +673,8 @@ function onPlayerClick(i) {
   if (state.phase !== 'setup' || state.drag) return;
   // Das Klick-Ereignis nach dem Loslassen eines gezogenen Schiffs ignorieren.
   if (Date.now() - state.dragEnd < 300) return;
-  const h = handleAt(i);
-  if (h && h.kind === 'rotate') rotateShip(h.s);
+  const s = rotateHandleAt(i);
+  if (s !== null) rotateShip(s);
 }
 
 // ---------- Darstellung ----------
@@ -705,7 +712,7 @@ function buildBoard(el, onClick) {
 const shotClass = { [MISS]: 'miss', [HIT]: 'hit', [SUNK]: 'sunk', [AUTO]: 'auto' };
 
 function dragPreview() {
-  if (!state.drag) return null;
+  if (!state.drag || !state.drag.started) return null;
   const cells = dragCells(state.drag);
   const ok = canPlace(state.player, cells);
   const ids = cells.filter(([r, c]) => inBounds(r, c)).map(([r, c]) => idx(r, c));
@@ -727,7 +734,8 @@ function render() {
   const { player, enemy, phase } = state;
   const preview = dragPreview();
 
-  $('playerBoard').classList.toggle('dragging', !!state.drag);
+  const dragging = !!(state.drag && state.drag.started);
+  $('playerBoard').classList.toggle('dragging', dragging);
   $('playerBoard').classList.toggle('arranging', phase === 'setup');
   playerCells.forEach((el, i) => {
     let cls = 'cell', icon = '', label = coord(i);
@@ -736,12 +744,13 @@ function render() {
     if (i === state.last.player) cls += ' last';
     if (preview && preview.cells.has(i)) cls += preview.ok ? ' prev-ok' : ' prev-bad';
 
-    const h = phase === 'setup' && !state.drag ? handleAt(i) : null;
-    if (h) {
-      const name = player.ships[h.s].name;
-      cls += h.kind === 'move' ? ' handle h-move' : ' handle h-rot';
-      icon = h.kind === 'move' ? ICON_MOVE : ICON_ROTATE;
-      label = h.kind === 'move' ? `${name} verschieben` : `${name} drehen`;
+    const rot = phase === 'setup' && !dragging ? rotateHandleAt(i) : null;
+    if (rot !== null) {
+      cls += ' handle h-rot';
+      icon = ICON_ROTATE;
+      label = `${player.ships[rot].name} drehen`;
+    } else if (phase === 'setup' && player.grid[i] !== -1) {
+      label = `${player.ships[player.grid[i]].name} verschieben`;
     }
     el.className = cls;
     el.textContent = icon;
