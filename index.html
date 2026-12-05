@@ -468,6 +468,7 @@ function audioCtx() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     audio = new AC();
+    loadSamples(audio);
   }
   if (audio.state === 'suspended') audio.resume();
   return audio;
@@ -519,44 +520,36 @@ function synthExplosion(ctx, dest, t, big) {
   boom.stop(t + 1);
 }
 
-// Eine Luftblase im Wasser klingt als kurzer Sinuston mit steigender Tonhöhe ("Plopp").
-function synthBubble(ctx, dest, t, from, to, length, peak) {
-  const osc = ctx.createOscillator();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(from, t);
-  osc.frequency.exponentialRampToValueAtTime(to, t + length);
-  osc.connect(envelope(ctx, t, peak, 0.003, length)).connect(dest);
-  osc.start(t);
-  osc.stop(t + length + 0.02);
+// Aufnahmen für Wasser-Treffer (CC0, siehe sounds/README.md). Werden beim Anlegen des
+// AudioContext geladen; bis dahin bzw. wenn das Laden scheitert, bleibt ein Fehlschuss still.
+const SPLASH_FILES = ['03', '04', '05', '10', '12', '14'].map(n => `sounds/splash_${n}.ogg`);
+const splashBuffers = [];
+let lastSplash = -1;
+
+function loadSamples(ctx) {
+  for (const url of SPLASH_FILES) {
+    fetch(url)
+      .then(r => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(url))))
+      .then(data => ctx.decodeAudioData(data))
+      .then(buf => splashBuffers.push(buf))
+      .catch(() => {});
+  }
 }
 
-// Einschlag ins Wasser: kurzer Aufschlag, großes Plopp, Spritzwasser und nachblubbernde kleine Blasen.
-function synthSplash(ctx, dest, t) {
-  const hit = noiseSource(ctx, 0.03);
-  const hp = ctx.createBiquadFilter();
-  hp.type = 'highpass';
-  hp.frequency.value = 1200;
-  hit.connect(hp).connect(envelope(ctx, t, 0.45, 0.002, 0.025)).connect(dest);
-  hit.start(t);
-  hit.stop(t + 0.03);
+// Zufällige Aufnahme, nie zweimal hintereinander dieselbe; Tonhöhe/Tempo und Lautstärke leicht variiert.
+function playSplash(ctx, dest, t) {
+  if (!splashBuffers.length) return;
+  let k = rnd(splashBuffers.length);
+  if (splashBuffers.length > 1 && k === lastSplash) k = (k + 1 + rnd(splashBuffers.length - 1)) % splashBuffers.length;
+  lastSplash = k;
 
-  synthBubble(ctx, dest, t + 0.008, 320, 1050, 0.09, 0.75);
-
-  const spray = noiseSource(ctx, 0.45);
-  const bp = ctx.createBiquadFilter();
-  bp.type = 'bandpass';
-  bp.frequency.value = 3200;
-  bp.Q.value = 0.7;
-  spray.connect(bp).connect(envelope(ctx, t + 0.01, 0.22, 0.015, 0.4)).connect(dest);
-  spray.start(t + 0.01);
-  spray.stop(t + 0.46);
-
-  const bubbles = 3 + rnd(3);
-  for (let k = 0; k < bubbles; k++) {
-    const start = t + 0.06 + Math.random() * 0.3;
-    const from = 700 + Math.random() * 900;
-    synthBubble(ctx, dest, start, from, from * 1.7, 0.03 + Math.random() * 0.03, 0.12 + Math.random() * 0.15);
-  }
+  const src = ctx.createBufferSource();
+  src.buffer = splashBuffers[k];
+  src.playbackRate.value = 0.92 + Math.random() * 0.16;
+  const g = ctx.createGain();
+  g.gain.value = 0.8 + Math.random() * 0.2;
+  src.connect(g).connect(dest);
+  src.start(t);
 }
 
 function playShot(res, volume) {
@@ -567,7 +560,7 @@ function playShot(res, volume) {
   out.gain.value = volume;
   out.connect(ctx.destination);
   const t = ctx.currentTime + 0.01;
-  if (res.result === 'miss') synthSplash(ctx, out, t);
+  if (res.result === 'miss') playSplash(ctx, out, t);
   else synthExplosion(ctx, out, t, res.result === 'sunk');
 }
 
