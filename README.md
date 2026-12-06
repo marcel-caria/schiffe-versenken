@@ -16,7 +16,6 @@ Lokal über einen Webserver starten (z. B. `npx serve`), da Browser die Sounds �
 
 - **Phase 1, Aufstellung:** Die Flotte ist zufällig verteilt. Schiffe lassen sich mit Maus oder Finger an jedem Feld ziehen; ↻ in der Schiffsmitte dreht um 90° im Uhrzeigersinn (bei Platzmangel rückt das Schiff automatisch auf die nächste freie Position).
 - **Phase 2, Schlacht:** Abwechselnd auf das gegnerische Feld schießen.
-
 - **Nach Spielende:** „Revanche“ startet eine neue Partie gegen denselben Gegner.
 
 ## Gegner und Statistik
