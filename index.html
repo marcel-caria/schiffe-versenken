@@ -250,6 +250,33 @@
   }
   dialog::backdrop { background: rgb(0 0 0 / .45); }
   dialog h2 { margin: 0 0 8px; }
+  dialog .actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  dialog input {
+    width: 100%;
+    margin-bottom: 14px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+  .muted { color: var(--muted); font-size: .85rem; }
+
+  /* Gegnerseite: Statistik und Liste aller bisherigen Gegner */
+  .lobby { display: grid; gap: 10px; padding: 10px; }
+  .lobby-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .lobby-head h2 { margin: 0; font-size: 1.05rem; }
+  .me-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .totals { display: flex; gap: 6px; }
+  .totals div { flex: 1; text-align: center; background: var(--bg); border-radius: 8px; padding: 6px 4px; font-size: .8rem; color: var(--muted); }
+  .totals b { display: block; font-size: 1.3rem; color: var(--text); }
+  .opp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .opp { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+  .opp-main { flex: 1; min-width: 0; }
+  .opp-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--line); vertical-align: 1px; }
+  .dot.on { background: var(--ok); }
 </style>
 </head>
 <body>
@@ -258,6 +285,7 @@
     <span id="phase" class="phase"></span>
     <div id="status" class="status" role="status" aria-live="polite"><span id="statusText"></span></div>
     <button class="btn small" id="restartBtn" type="button" hidden>Neues Spiel</button>
+    <button class="btn small" id="lobbyBtn" type="button" aria-label="Gegner und Statistik">👥</button>
     <button class="btn small" id="soundBtn" type="button" aria-label="Ton ausschalten">🔊</button>
   </div>
 
@@ -265,11 +293,19 @@
     <button class="btn" id="randomBtn" type="button">Neu verteilen</button>
     <button class="btn primary" id="startBtn" type="button">Spiel starten</button>
     <button class="btn" id="shareBtn" type="button" hidden>Link teilen</button>
-    <select id="difficulty" class="btn" aria-label="Stärke des Computers">
-      <option value="easy">KI leicht</option>
-      <option value="hard" selected>KI schwer</option>
-    </select>
-    <button class="btn" id="inviteBtn" type="button">Freund einladen</button>
+    <span id="vsLabel" class="muted"></span>
+  </section>
+
+  <section id="lobby" class="panel lobby" hidden>
+    <div class="lobby-head">
+      <h2>Gegner</h2>
+      <button class="btn small" id="lobbyClose" type="button">Zurück</button>
+    </div>
+    <div class="me-line muted">Du spielst als <b id="myName"></b><button class="btn small" id="renameBtn" type="button">Ändern</button></div>
+    <div class="totals" id="totals"></div>
+    <ul class="opp-list" id="oppList"></ul>
+    <button class="btn primary" id="inviteBtn" type="button">Neuen Freund einladen</button>
+    <p class="muted" id="lobbyNote" hidden></p>
   </section>
 
   <div class="boards" id="boards">
@@ -287,7 +323,29 @@
 <dialog id="endDialog">
   <h2 id="endTitle"></h2>
   <p id="endText"></p>
-  <button class="btn primary" id="againBtn" type="button">Nochmal spielen</button>
+  <p id="endHint" hidden></p>
+  <div class="actions">
+    <button class="btn primary" id="againBtn" type="button">Revanche</button>
+    <button class="btn" id="closeEndBtn" type="button">Schließen</button>
+  </div>
+</dialog>
+
+<dialog id="inviteDialog">
+  <h2>Einladung</h2>
+  <p id="inviteText"></p>
+  <div class="actions">
+    <button class="btn primary" id="acceptBtn" type="button">Annehmen</button>
+    <button class="btn" id="declineBtn" type="button">Ablehnen</button>
+  </div>
+</dialog>
+
+<dialog id="nameDialog">
+  <form method="dialog">
+    <h2>Dein Name</h2>
+    <p class="muted">So sehen dich deine Mitspieler.</p>
+    <input id="nameInput" maxlength="20" required autocomplete="nickname" aria-label="Dein Name">
+    <div class="actions"><button class="btn primary" type="submit" value="ok">Speichern</button></div>
+  </form>
 </dialog>
 
 <script>
@@ -320,6 +378,10 @@ const pick = arr => arr[rnd(arr.length)];
 
 let state;
 let gameCounter = 0;
+
+const AI_LEVELS = { easy: 'leicht', hard: 'schwer' };
+let aiLevel = 'hard';
+try { if (AI_LEVELS[localStorage.getItem('sv-ai-level')]) aiLevel = localStorage.getItem('sv-ai-level'); } catch {}
 
 // ---------- Spielfeld-Logik ----------
 
@@ -621,14 +683,15 @@ function newGame() {
     mode: 'ai',
     mp: null,
     turn: 'player',
-    difficulty: $('difficulty').value,
+    difficulty: aiLevel,
     stats: { shots: 0, hits: 0 },
     last: { player: null, enemy: null },
     status: SETUP_HINT,
   };
   randomFleet(state.player);
   if ($('endDialog').open) $('endDialog').close();
-  $('againBtn').textContent = 'Nochmal spielen';
+  $('againBtn').textContent = 'Revanche';
+  $('endHint').hidden = true;
   render();
 }
 
@@ -704,6 +767,7 @@ function endGame(won) {
   const { shots, hits } = state.stats;
   const rate = shots ? Math.round(hits / shots * 100) : 0;
   state.status = won ? 'Gewonnen! Alle Gegnerschiffe versenkt.' : 'Verloren. Deine Flotte ist versenkt.';
+  recordResult(newGameId(), { opp: 'ai', level: state.difficulty, won });
   render();
   $('endTitle').textContent = won ? 'Gewonnen!' : 'Verloren';
   $('endText').textContent = `${shots} Schüsse, ${hits} Treffer (${rate} % Trefferquote)`;
@@ -725,24 +789,148 @@ const FIREBASE_CONFIG = {
 const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 
 let fb = null;
+let fbLoading = null;
 
-// Lädt Firebase erst bei Bedarf, damit das Spiel gegen die KI ohne Netz funktioniert.
-async function connectFirebase() {
-  if (fb) return fb;
-  const [appMod, authMod, dbMod] = await Promise.all([
-    import(FIREBASE_SDK + 'firebase-app.js'),
-    import(FIREBASE_SDK + 'firebase-auth.js'),
-    import(FIREBASE_SDK + 'firebase-database.js'),
-  ]);
-  const app = appMod.initializeApp(FIREBASE_CONFIG);
-  const auth = authMod.getAuth(app);
-  await auth.authStateReady();
-  const user = auth.currentUser || (await authMod.signInAnonymously(auth)).user;
-  fb = { ...dbMod, db: dbMod.getDatabase(app), uid: user.uid };
-  return fb;
+// Firebase wird im Hintergrund geladen; das Spiel gegen die KI funktioniert auch ohne Netz.
+// Jeder Spieler ist ein anonymer Firebase-Nutzer, dessen ID im Browser erhalten bleibt.
+function connectFirebase() {
+  fbLoading ||= (async () => {
+    const [appMod, authMod, dbMod] = await Promise.all([
+      import(FIREBASE_SDK + 'firebase-app.js'),
+      import(FIREBASE_SDK + 'firebase-auth.js'),
+      import(FIREBASE_SDK + 'firebase-database.js'),
+    ]);
+    const app = appMod.initializeApp(FIREBASE_CONFIG);
+    const auth = authMod.getAuth(app);
+    await auth.authStateReady();
+    const user = auth.currentUser || (await authMod.signInAnonymously(auth)).user;
+    fb = { ...dbMod, db: dbMod.getDatabase(app), uid: user.uid };
+    return fb;
+  })().catch(e => { fbLoading = null; throw e; });
+  return fbLoading;
 }
 
 const gameRef = (path = '') => fb.ref(fb.db, `games/${state.mp.id}${path ? '/' + path : ''}`);
+const userRef = (path = '') => fb.ref(fb.db, `users/${fb.uid}${path ? '/' + path : ''}`);
+
+// ---------- Spielerprofil, Ergebnisse, Online-Status, Einladungen ----------
+
+const INVITE_TTL = 60 * 60 * 1000;
+let myName = '';
+try { myName = localStorage.getItem('sv-name') || ''; } catch {}
+
+function setMyName(name) {
+  myName = name;
+  try { localStorage.setItem('sv-name', name); } catch {}
+  if (fb) fb.set(userRef('name'), name).catch(e => console.error(e));
+  render();
+}
+
+// Fragt beim ersten Mehrspieler-Spiel nach dem Namen; mit force zum Ändern.
+function ensureName(force = false) {
+  if (myName && !force) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const d = $('nameDialog');
+    $('nameInput').value = myName;
+    d.returnValue = '';
+    d.onclose = () => {
+      const name = $('nameInput').value.trim().slice(0, 20);
+      if (d.returnValue === 'ok' && name) setMyName(name);
+      resolve(!!myName);
+    };
+    d.showModal();
+  });
+}
+
+// Ergebnisse liegen in der Datenbank, je Partie ein Eintrag (mehrfaches Speichern zählt nicht doppelt).
+// Ohne Verbindung werden sie lokal vorgemerkt und später nachgetragen.
+function loadPending() {
+  try { return JSON.parse(localStorage.getItem('sv-pending')) || {}; } catch { return {}; }
+}
+function savePending(pending) {
+  try { localStorage.setItem('sv-pending', JSON.stringify(pending)); } catch {}
+}
+function recordResult(gameId, result) {
+  const entry = { ...result, t: Date.now() };
+  const pending = loadPending();
+  pending[gameId] = entry;
+  savePending(pending);
+  if (fb) flushPending();
+}
+function flushPending() {
+  for (const [gameId, entry] of Object.entries(loadPending())) {
+    fb.set(userRef(`results/${gameId}`), entry).then(() => {
+      const pending = loadPending();
+      delete pending[gameId];
+      savePending(pending);
+    }).catch(e => console.error(e));
+  }
+}
+
+async function startOnline() {
+  try {
+    await connectFirebase();
+  } catch (e) {
+    console.error(e);
+    return;
+  }
+  const remote = (await fb.get(userRef('name')).catch(() => null))?.val();
+  if (remote && !myName) setMyName(remote);
+  else if (myName && remote !== myName) fb.set(userRef('name'), myName).catch(e => console.error(e));
+  flushPending();
+
+  // Online-Punkt in der Gegnerliste; bei Verbindungsabbruch entfernt der Server den Eintrag.
+  const presence = fb.ref(fb.db, `presence/${fb.uid}`);
+  fb.onValue(fb.ref(fb.db, '.info/connected'), snap => {
+    if (snap.val() !== true) return;
+    fb.onDisconnect(presence).remove();
+    fb.set(presence, true);
+  });
+  fb.onValue(fb.ref(fb.db, `inbox/${fb.uid}`), snap => checkInbox(snap.val() || {}));
+}
+
+// ---------- Einladungen empfangen ----------
+
+let shownInvite = null;
+
+function checkInbox(all) {
+  let newest = null;
+  for (const [from, inv] of Object.entries(all)) {
+    const stale = !inv.t || Date.now() - inv.t > INVITE_TTL;
+    const current = state.mode === 'mp' && state.mp.id === inv.game;
+    if (stale || current) {
+      fb.remove(fb.ref(fb.db, `inbox/${fb.uid}/${from}`)).catch(() => {});
+      continue;
+    }
+    // Eine Revanche im offenen Spiel wird im Ergebnisdialog angeboten.
+    if (state.mode === 'mp' && state.mp.game && state.mp.game.rematch === inv.game) continue;
+    if (!newest || inv.t > newest.t) newest = { from, ...inv };
+  }
+  shownInvite = newest;
+  const d = $('inviteDialog');
+  if (!newest) {
+    if (d.open) d.close();
+    return;
+  }
+  $('inviteText').textContent = `${newest.name} lädt dich zu einer Partie ein.`;
+  if (!d.open) d.showModal();
+}
+
+async function answerInvite(accept) {
+  const inv = shownInvite;
+  $('inviteDialog').close();
+  if (!inv) return;
+  if (accept && !leaveCurrentOk()) return;
+  fb.remove(fb.ref(fb.db, `inbox/${fb.uid}/${inv.from}`)).catch(() => {});
+  if (!accept) {
+    fb.set(fb.ref(fb.db, `games/${inv.game}/declined`), true).catch(() => {});
+    return;
+  }
+  closeLobby();
+  switchToGame(inv.game);
+}
+
+// ---------- Mehrspieler-Partien ----------
 
 function newGameId() {
   const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789';
@@ -789,16 +977,34 @@ async function shareInvite() {
   window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, '_blank');
 }
 
-async function inviteFriend() {
+// Legt eine Partie an. Mit opp wird ein bekannter Gegner direkt eingeladen, sonst per Link.
+async function createGame(opp) {
+  const id = newGameId();
+  const game = { host: fb.uid, turn: 'host', created: fb.serverTimestamp() };
+  if (opp) game.invitee = opp.uid;
+  await fb.set(fb.ref(fb.db, `games/${id}`), game);
+  return id;
+}
+
+// Einladung in den Posteingang des Gegners; verschwindet, wenn der Einladende die Seite schließt.
+async function sendInvite(uid, id) {
+  const ref = fb.ref(fb.db, `inbox/${uid}/${fb.uid}`);
+  await fb.set(ref, { game: id, name: myName, t: fb.serverTimestamp() });
+  fb.onDisconnect(ref).remove();
+}
+
+async function startHosting(opp) {
+  if (!leaveCurrentOk() || !(await ensureName())) return;
+  closeLobby();
   state.status = 'Spiel wird angelegt …';
   render();
   try {
     await connectFirebase();
-    const id = newGameId();
-    await fb.set(fb.ref(fb.db, `games/${id}`), { host: fb.uid, turn: 'host', created: fb.serverTimestamp() });
+    const id = await createGame(opp);
+    if (opp) await sendInvite(opp.uid, id);
     history.replaceState(null, '', `?spiel=${id}`);
-    enterMultiplayer(id, 'host');
-    shareInvite();
+    enterMultiplayer(id, 'host', opp);
+    if (!opp) shareInvite();
   } catch (e) {
     console.error(e);
     state.status = 'Keine Verbindung zum Server. Bitte später nochmal versuchen.';
@@ -806,10 +1012,49 @@ async function inviteFriend() {
   }
 }
 
+const inviteFriend = () => startHosting(null);
+const inviteOpponent = (uid, name) => startHosting({ uid, name });
+
+function switchToGame(id) {
+  closeLobby();
+  history.replaceState(null, '', `?spiel=${id}`);
+  joinGame(id);
+}
+
+// Nach Spielende: neue Partie gegen denselben Freund. Haben beide gleichzeitig getippt,
+// gewinnt der erste Eintrag unter „rematch“ und der andere tritt dieser Partie bei.
+async function requestRematch() {
+  const mp = state.mp, g = mp.game || {};
+  if (g.rematch) return switchToGame(g.rematch);
+  const opp = { uid: g[mp.opp], name: mp.oppName };
+  mp.rematching = true;
+  try {
+    const id = await createGame(opp);
+    try {
+      await fb.set(gameRef('rematch'), id);
+    } catch {
+      const other = (await fb.get(gameRef('rematch'))).val();
+      if (other) return switchToGame(other);
+      throw new Error('Revanche nicht möglich');
+    }
+    await sendInvite(opp.uid, id);
+    history.replaceState(null, '', `?spiel=${id}`);
+    enterMultiplayer(id, 'host', opp);
+  } catch (e) {
+    console.error(e);
+    mp.rematching = false;
+    state.status = 'Revanche hat nicht geklappt. Bitte nochmal versuchen.';
+    render();
+  }
+}
+
 async function joinGame(id) {
+  stopMultiplayer();
+  newGame();
   state.status = 'Verbinde mit dem Spiel …';
   render();
   try {
+    await ensureName();
     await connectFirebase();
     const snap = await fb.get(fb.ref(fb.db, `games/${id}`));
     const g = snap.val();
@@ -829,12 +1074,38 @@ async function joinGame(id) {
   }
 }
 
-function enterMultiplayer(id, role) {
+let mpSubs = [];
+
+// Löst alle Datenbank-Abos der laufenden Partie, damit eine neue übernehmen kann.
+function stopMultiplayer() {
+  mpSubs.forEach(unsub => unsub());
+  mpSubs = [];
+  if (!fb || !state || state.mode !== 'mp') return;
+  const mp = state.mp, g = mp.game || {};
+  const online = gameRef(`online/${mp.role}`);
+  fb.onDisconnect(online).cancel();
+  fb.remove(online).catch(() => {});
+  // Unbeantwortete Einladung zurückziehen
+  if (mp.role === 'host' && g.invitee && !g.guest) fb.remove(fb.ref(fb.db, `inbox/${g.invitee}/${fb.uid}`)).catch(() => {});
+  state.mode = 'ai';
+}
+
+// Fragt nach, bevor eine laufende Mehrspieler-Partie verlassen wird.
+function leaveCurrentOk() {
+  if (!state || state.mode !== 'mp' || state.phase === 'over') return true;
+  if (!state.mp.game || !state.mp.game.guest) return true;
+  return confirm('Laufende Partie verlassen?');
+}
+
+function enterMultiplayer(id, role, opp = null) {
+  stopMultiplayer();
   newGame();
   state.mode = 'mp';
   state.mp = {
     id, role,
     opp: role === 'host' ? 'guest' : 'host',
+    oppUid: opp ? opp.uid : null,
+    oppName: opp ? opp.name : '',
     game: null,
     secret: loadSecret(id),
     heard: new Set(),
@@ -852,20 +1123,21 @@ function enterMultiplayer(id, role) {
 
   // Online-Anzeige: bei Verbindungsabbruch entfernt der Server den Eintrag selbst.
   const online = gameRef(`online/${role}`);
-  fb.onValue(fb.ref(fb.db, '.info/connected'), snap => {
+  mpSubs.push(fb.onValue(fb.ref(fb.db, '.info/connected'), snap => {
     if (snap.val() !== true) return;
     fb.onDisconnect(online).remove();
     fb.set(online, true);
-  });
-  fb.onValue(gameRef(), snap => {
+  }));
+  mpSubs.push(fb.onValue(gameRef(), snap => {
     if (state.mode !== 'mp' || state.mp.id !== id) return;
     state.mp.game = snap.val();
     syncMultiplayer();
-  });
+  }));
   render();
 }
 
 function leaveMultiplayer(message) {
+  stopMultiplayer();
   history.replaceState(null, '', location.pathname);
   newGame();
   if (message) {
@@ -876,7 +1148,18 @@ function leaveMultiplayer(message) {
 
 function confirmLeave() {
   if (state.phase !== 'over' && !confirm('Partie wirklich verlassen?')) return;
-  location.href = location.pathname;
+  leaveMultiplayer();
+}
+
+// Name des Gegners nachladen, sobald seine ID bekannt ist.
+function loadOppName(uid) {
+  const mp = state.mp;
+  mp.oppUid = uid;
+  fb.get(fb.ref(fb.db, `users/${uid}/name`)).then(snap => {
+    if (state.mode !== 'mp' || state.mp !== mp) return;
+    mp.oppName = snap.val() || 'Freund';
+    syncMultiplayer();
+  }).catch(e => console.error(e));
 }
 
 async function markReady() {
@@ -927,6 +1210,15 @@ function syncMultiplayer() {
   const commits = g.commit || {};
   const hasGuest = !!g.guest;
   const oppOnline = !!(g.online && g.online[opp]);
+  const oppUid = g[opp] || (me === 'host' ? g.invitee : null);
+  if (oppUid && oppUid !== mp.oppUid) loadOppName(oppUid);
+  const who = mp.oppName || 'Freund';
+
+  // Gegner in die eigene Gegnerliste aufnehmen, sobald beide in der Partie sind.
+  if (g.host && g.guest && mp.oppName && !mp.listed) {
+    mp.listed = true;
+    fb.set(userRef(`opponents/${g[opp]}`), { name: mp.oppName, last: fb.serverTimestamp() }).catch(e => console.error(e));
+  }
 
   if (!mp.secret) state.phase = 'setup';
   else if (!commits[opp]) state.phase = 'waiting';
@@ -944,7 +1236,7 @@ function syncMultiplayer() {
       res = shoot(state.player, shot.cell);
       state.last.player = shot.cell;
       if (!shot.result && res) toAnswer = { key, res };
-      if (res) text = `Freund ${coord(shot.cell)}: ${resultText(res)}`;
+      if (res) text = `${who} ${coord(shot.cell)}: ${resultText(res)}`;
     } else if (shot.result) {
       res = applyEnemyResult(shot);
       state.last.enemy = shot.cell;
@@ -981,27 +1273,27 @@ function syncMultiplayer() {
 
   mp.myTurn = state.phase === 'battle' && g.turn === me && !pendingMine && !toAnswer && !mp.shooting;
 
-  if (state.phase === 'over') finishMultiplayer(g);
-
   // Statusmeldung
-  const away = hasGuest && !oppOnline && state.phase !== 'over' ? ' (Freund offline)' : '';
+  const away = hasGuest && !oppOnline && state.phase !== 'over' ? ` (${who} offline)` : '';
+  const invited = g.declined ? `${who} hat abgelehnt.` : g.invitee ? `Einladung an ${who} geschickt.` : 'Lade einen Freund ein.';
   if (state.phase === 'setup') {
     state.status = hasGuest
-      ? `Freund ist da. Flotte aufstellen, dann „Bereit“. ${SETUP_HINT}`
-      : `Lade einen Freund ein. Solange: Flotte aufstellen. ${SETUP_HINT}`;
+      ? `${who} ist da. Flotte aufstellen, dann „Bereit“. ${SETUP_HINT}`
+      : g.declined ? `${invited} Mit „Verlassen“ geht es zurück.` : `${invited} Solange: Flotte aufstellen. ${SETUP_HINT}`;
   } else if (state.phase === 'waiting') {
-    state.status = hasGuest ? 'Warte, bis dein Freund bereit ist …' : 'Warte, bis dein Freund beitritt …';
+    state.status = hasGuest ? `Warte, bis ${who} bereit ist …` : g.declined ? invited : `Warte, bis ${who} beitritt …`;
   } else if (state.phase === 'battle') {
-    const turn = mp.myTurn ? 'Du bist dran.' : pendingMine ? 'Warte auf Antwort …' : 'Freund ist dran …';
+    const turn = mp.myTurn ? 'Du bist dran.' : pendingMine ? 'Warte auf Antwort …' : `${who} ist dran …`;
     state.status = (mp.lastText ? `${mp.lastText}. ` : '') + turn;
   }
   state.status += away;
+  if (state.phase === 'over') finishMultiplayer(g, who);
   mp.loaded = true;
   render();
 }
 
 // Spielende: eigene Aufstellung offenlegen, die des Freundes prüfen lassen.
-function finishMultiplayer(g) {
+function finishMultiplayer(g, who) {
   const mp = state.mp, me = mp.role, opp = mp.opp;
   const reveal = g.reveal || {};
   if (!reveal[me] && !mp.revealing) {
@@ -1015,11 +1307,24 @@ function finishMultiplayer(g) {
   if (mp.revealGrid) state.enemy.grid = mp.revealGrid;
 
   const won = g.winner === me;
-  const cheatText = mp.cheat ? ' Achtung: Die Antworten deines Freundes passen nicht zu seiner Aufstellung!' : '';
-  state.status = (won ? 'Gewonnen! Alle Schiffe deines Freundes versenkt.' : 'Verloren. Deine Flotte ist versenkt.') + cheatText;
+  if (!mp.recorded && g[opp]) {
+    mp.recorded = true;
+    recordResult(mp.id, { opp: g[opp], won });
+  }
+  const cheatText = mp.cheat ? ` Achtung: Die Antworten von ${who} passen nicht zu der Aufstellung!` : '';
+  state.status = (won ? `Gewonnen! Alle Schiffe von ${who} versenkt.` : 'Verloren. Deine Flotte ist versenkt.') + cheatText;
+
+  // Hat der Freund schon eine Revanche angelegt, wird sie hier angeboten.
+  const offered = !!g.rematch && !mp.rematching;
+  $('endHint').hidden = !offered;
+  $('endHint').textContent = `${who} möchte eine Revanche.`;
+  $('againBtn').textContent = offered ? 'Revanche annehmen' : 'Revanche';
+  if (offered && !mp.rematchShown) {
+    mp.rematchShown = true;
+    if (!$('endDialog').open) $('endDialog').showModal();
+  }
   if (!mp.endShown) {
     mp.endShown = true;
-    $('againBtn').textContent = 'Schließen';
     const { shots, hits } = state.stats;
     const rate = shots ? Math.round(hits / shots * 100) : 0;
     $('endTitle').textContent = won ? 'Gewonnen!' : 'Verloren';
@@ -1047,6 +1352,106 @@ async function verifyOpponent(g, rev) {
   mp.cheat = !ok;
   if (ok) mp.revealGrid = check.grid;
   syncMultiplayer();
+}
+
+// ---------- Gegnerseite ----------
+
+let lobbyOpen = false;
+let lobbySubs = [];
+
+function openLobby() {
+  lobbyOpen = true;
+  render();
+  loadLobby();
+}
+
+function closeLobby() {
+  if (!lobbyOpen) return;
+  lobbyOpen = false;
+  lobbySubs.forEach(unsub => unsub());
+  lobbySubs = [];
+  fittedPhase = null;
+  render();
+}
+
+function playAi(level) {
+  if (!leaveCurrentOk()) return;
+  aiLevel = level;
+  try { localStorage.setItem('sv-ai-level', level); } catch {}
+  closeLobby();
+  if (state.mode === 'mp') leaveMultiplayer();
+  else newGame();
+}
+
+const statsText = s => (s.played
+  ? `${s.played} ${s.played === 1 ? 'Spiel' : 'Spiele'} · ${s.won} gewonnen · ${s.lost} verloren`
+  : 'Noch nicht gespielt');
+
+async function loadLobby() {
+  let results = {}, opponents = {}, offline = false;
+  try {
+    await connectFirebase();
+    const [r, o] = await Promise.all([fb.get(userRef('results')), fb.get(userRef('opponents'))]);
+    results = r.val() || {};
+    opponents = o.val() || {};
+  } catch (e) {
+    console.error(e);
+    offline = true;
+  }
+  if (!lobbyOpen) return;
+  Object.assign(results, loadPending());
+
+  const empty = () => ({ played: 0, won: 0, lost: 0 });
+  const stats = {}, total = empty();
+  for (const r of Object.values(results)) {
+    const key = r.opp === 'ai' ? `ai-${r.level}` : r.opp;
+    for (const s of [stats[key] ||= empty(), total]) {
+      s.played++;
+      if (r.won) s.won++;
+      else s.lost++;
+    }
+  }
+  $('totals').innerHTML = [[total.played === 1 ? 'Spiel' : 'Spiele', total.played], ['Gewonnen', total.won], ['Verloren', total.lost]]
+    .map(([label, n]) => `<div><b>${n}</b>${label}</div>`).join('');
+
+  const rows = [
+    ...Object.entries(AI_LEVELS).map(([level, label]) => ({
+      key: `ai-${level}`, name: `Computer (${label})`, button: 'Spielen', action: () => playAi(level),
+    })),
+    ...Object.entries(opponents)
+      .sort(([, a], [, b]) => (b.last || 0) - (a.last || 0))
+      .map(([uid, o]) => ({ key: uid, uid, name: o.name, button: 'Einladen', action: () => inviteOpponent(uid, o.name) })),
+  ];
+  const list = $('oppList');
+  list.innerHTML = '';
+  for (const row of rows) {
+    const li = document.createElement('li');
+    li.className = 'opp';
+    li.innerHTML = '<div class="opp-main"><div class="opp-name"></div><div class="muted"></div></div><button class="btn small" type="button"></button>';
+    const name = li.querySelector('.opp-name');
+    if (row.uid) {
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.title = 'offline';
+      name.append(dot);
+      lobbySubs.push(fb.onValue(fb.ref(fb.db, `presence/${row.uid}`), snap => {
+        dot.classList.toggle('on', snap.val() === true);
+        dot.title = snap.val() === true ? 'online' : 'offline';
+      }));
+    }
+    name.append(row.name);
+    li.querySelector('.muted').textContent = statsText(stats[row.key] || empty());
+    const btn = li.querySelector('button');
+    btn.textContent = row.button;
+    btn.addEventListener('click', row.action);
+    list.append(li);
+  }
+
+  const note = offline
+    ? 'Keine Verbindung zum Server: Freunde und Statistik sind gerade nicht vollständig.'
+    : Object.keys(opponents).length ? '' : 'Freunde, gegen die du gespielt hast, erscheinen hier und lassen sich direkt einladen.';
+  $('lobbyNote').textContent = note;
+  $('lobbyNote').hidden = !note;
 }
 
 // ---------- Aufstellung: Verschieben und Drehen ----------
@@ -1331,20 +1736,24 @@ function render() {
   const mp = state.mode === 'mp';
   const arranging = phase === 'setup' || phase === 'waiting';
   const canShare = mp && state.mp.role === 'host' && !(state.mp.game && state.mp.game.guest);
+  const oppName = mp ? state.mp.oppName : `Computer (${AI_LEVELS[state.difficulty]})`;
   $('phase').textContent = phase === 'waiting' ? 'Warten' : 'Aufstellung';
-  $('phase').hidden = !arranging;
-  $('setup').hidden = !(phase === 'setup' || (phase === 'waiting' && canShare));
+  $('phase').hidden = !arranging || lobbyOpen;
+  $('setup').hidden = lobbyOpen || !(phase === 'setup' || (phase === 'waiting' && canShare));
   $('randomBtn').hidden = phase !== 'setup';
   $('startBtn').hidden = phase !== 'setup';
   $('startBtn').textContent = mp ? 'Bereit' : 'Spiel starten';
   $('shareBtn').hidden = !canShare;
-  $('difficulty').hidden = mp;
-  $('inviteBtn').hidden = mp;
+  $('vsLabel').textContent = oppName ? `gegen ${oppName}` : '';
+  $('boards').hidden = lobbyOpen;
+  $('lobby').hidden = !lobbyOpen;
+  $('myName').textContent = myName || '–';
   $('enemyPanel').hidden = arranging;
-  $('enemyTitle').textContent = mp ? 'Freund' : 'Gegner';
-  $('restartBtn').hidden = !mp && phase === 'setup';
+  $('enemyTitle').textContent = mp ? oppName || 'Freund' : 'Computer';
+  $('lobbyBtn').hidden = lobbyOpen;
+  $('restartBtn').hidden = lobbyOpen || (!mp && phase === 'setup');
   $('restartBtn').textContent = mp ? 'Verlassen' : 'Neues Spiel';
-  $('statusText').textContent = state.status;
+  $('statusText').textContent = lobbyOpen ? 'Gegner und Statistik' : state.status;
 
   $('playerFleet').hidden = arranging;
   renderFleet($('playerFleet'), player);
@@ -1353,7 +1762,7 @@ function render() {
 
   // Nur neu vermessen, wenn sich sichtbare Bereiche ändern, nicht bei jedem Zug-Schritt.
   const fitKey = [arranging, mp, $('setup').hidden, canShare].join();
-  if (fittedPhase !== fitKey) {
+  if (!lobbyOpen && fittedPhase !== fitKey) {
     fittedPhase = fitKey;
     fitBoards();
   }
@@ -1382,19 +1791,26 @@ $('randomBtn').addEventListener('click', () => {
 $('startBtn').addEventListener('click', () => (state.mode === 'mp' ? markReady() : startBattle()));
 $('inviteBtn').addEventListener('click', inviteFriend);
 $('shareBtn').addEventListener('click', shareInvite);
+$('lobbyBtn').addEventListener('click', openLobby);
+$('lobbyClose').addEventListener('click', closeLobby);
+$('renameBtn').addEventListener('click', () => ensureName(true));
+$('acceptBtn').addEventListener('click', () => answerInvite(true));
+$('declineBtn').addEventListener('click', () => answerInvite(false));
+// Ohne Namen lässt sich der Namensdialog nicht wegdrücken.
+$('nameDialog').addEventListener('cancel', e => { if (!myName) e.preventDefault(); });
 $('restartBtn').addEventListener('click', () => (state.mode === 'mp' ? confirmLeave() : newGame()));
 $('soundBtn').addEventListener('click', () => setMuted(!muted));
 // Audio beim ersten Antippen freischalten, damit der erste Schuss schon zu hören ist.
 window.addEventListener('pointerdown', () => { if (!muted) audioCtx(); }, { once: true });
-$('againBtn').addEventListener('click', () => (state.mode === 'mp' ? $('endDialog').close() : newGame()));
-
-$('difficulty').addEventListener('change', e => { state.difficulty = e.target.value; });
+$('againBtn').addEventListener('click', () => (state.mode === 'mp' ? requestRematch() : newGame()));
+$('closeEndBtn').addEventListener('click', () => $('endDialog').close());
 
 setMuted(muted);
 newGame();
 // Einladungslink: ?spiel=<id> tritt der Partie bei (oder kehrt in sie zurück).
 const inviteId = new URLSearchParams(location.search).get('spiel');
 if (inviteId) joinGame(inviteId);
+startOnline();
 </script>
 </body>
 </html>
